@@ -1,5 +1,7 @@
 # smabo-app
 
+*[English](./README_en.md) / 日本語*
+
 > **smabo（スマボ）** は、手のひらサイズのスマホロボット（スマートフォンロボット）です。手持ちのスマホが顔とセンサーになり、工具なしでブロックのように組み立てられます。
 > このリポジトリは smabo のスマホアプリ（Flutter）です。使い方は [製作ガイド](https://smabo-smartphone-robot.github.io/guides/smabo-app/)、ほかのリポジトリは [smabo-smartphone-robot](https://github.com/smabo-smartphone-robot) を見てください。
 >

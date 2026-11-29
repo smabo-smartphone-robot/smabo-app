@@ -1,0 +1,218 @@
+# smabo-app
+
+*English / [日本語](./README.md)*
+
+> **smabo** is a palm-sized smartphone robot: your phone becomes its face and sensors, and it snaps together like blocks without tools.
+> This repository is the smartphone app (Flutter). How to use it: [build guide](https://smabo-smartphone-robot.github.io/en/guides/smabo-app/). Other repositories: [smabo-smartphone-robot](https://github.com/smabo-smartphone-robot).
+
+A smartphone app for the ESP32 robot (Flutter).
+
+The phone becomes the robot's "face" and also sends sensor data (IMU, GPS, camera) and handles the voice interface.
+It connects only to smabo-brain (or smabo-brain-ros). Driving, servo control and ESP32 settings are done in smabo-web.
+
+---
+
+## Features
+
+| Feature | Description |
+|---------|-------------|
+| **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/expression` (String, the expression's name) switches the expression; `/look_at` (PoseStamped) moves the gaze |
+| **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) to the brain |
+| **Camera** | Sends video to the brain over WebRTC (signaling on `/webrtc/offer`, `/webrtc/app_ice`, `/webrtc/answer`) |
+| **Voice input** | The wake word "smabo" (or tapping the screen) starts recording; the WAV is sent to the brain on `/speech/audio`. Speech recognition (STT) runs on the brain |
+| **Speech** | Receives `/speech/say` (String), reads it aloud with TTS and shows a speech bubble |
+
+---
+
+## Architecture
+
+```
+Smartphone (smabo-app)
+│
+├── UI layer
+│   ├── Face screen     — animated expressions (full screen)
+│   ├── Status bar      — brain connection and voice state
+│   ├── Sensor toggles  — Voice / Camera / IMU / GPS on/off
+│   ├── Face settings   — editing eye shapes, colors and expressions
+│   └── Settings screen — connection, camera, IMU, voice, display
+│
+├── State layer
+│   └── AppState (Provider)
+│
+├── Services
+│   ├── sensor_service.dart  — IMU / GPS
+│   ├── webrtc_service.dart  — camera video (WebRTC)
+│   ├── speech_service.dart  — wake word detection, recording
+│   └── tts_service.dart     — reading aloud
+│
+└── Core layer
+    ├── connection/connection_manager.dart — connection to the brain
+    ├── wire/ws_client.dart     — WebSocket client with no ROS dependency
+    ├── wire/ros_compat.dart    — rosbridge format compatibility layer (only here)
+    └── models/                 — FaceConfig, FaceExpression, etc.
+```
+
+### Protocol
+
+It connects to the brain over WebSocket (rosbridge v2.0 compatible JSON).
+
+**Endpoint (changeable in the settings screen):**
+
+| Endpoint | Default | Purpose |
+|----------|---------|---------|
+| brain | `ws://smabo-brain.local:9090` | Face, voice, sensors, camera signaling |
+
+Topics it sends carry the source prefix `/app` (the brain strips it and re-broadcasts).
+
+- Sends: `/imu/data`, `/gps/fix`, `/speech/audio`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
+- Receives: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
+- On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the same for smabo-brain and smabo-brain-ros; the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
+
+Camera video goes to the brain over WebRTC, not WebSocket.
+
+### Settings REST API (port 8081)
+
+As with the ESP32, settings can be read and written over REST. smabo-web's Config tab (Phone section) uses it. The phone in smabo-sim has the same API, so the real phone and the simulator can be set up from the same screen.
+
+| | |
+|---|---|
+| `GET /config` | All settings (JSON) |
+| `POST /config` | Send partial JSON to change only those items. The reply is `{"ok": true, "ignored": [...]}` (unknown items, read-only items and values of the wrong type are ignored and listed) |
+| `/app/phone/config_url` | `http://<phone IP>:8081`. On connecting and every 5 seconds |
+| `/app/phone/config` | All settings (JSON string). On connecting and on every change (from the app's settings screen or over REST) |
+
+```json
+{
+  "brain":   {"host": "smabo-brain.local", "port": 9090, "paired": true},
+  "http":    {"port": 8081},
+  "sensors": {"imu": {"enabled": false, "rate_hz": 20}, "gps": {"enabled": false},
+              "camera": {"enabled": false, "front": true}},
+  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP"},
+  "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
+  "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
+              "expressions": ["Normal", "Sleepy", "Angry", "..."]},
+  "app":     {"name": "smabo-app", "version": "0.1.3+4", "schema": 1}
+}
+```
+
+`brain`, `http`, `app` and the list of expressions are read-only (change the brain address in the app's settings screen). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
+
+#### Expressions are chosen by name
+
+Expressions are given by **name** (`std_msgs/String` on `/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update brain scripts and anything else that calls it by that name.
+
+#### Expressions (`/face/...`)
+
+Expressions can also be edited on the same port. smabo-web's "Edit expressions" builds its screen from `GET /face/schema` (items, types, ranges, and which eye shapes use them), so items added to the app show up without changing the web.
+
+| | |
+|---|---|
+| `GET /face/schema` | The editable items (same as `test/face_schema.json`; smabo-sim's tests compare against it too) |
+| `GET /face/expressions` | `{"active": id, "expressions": [...]}`. Colors are `"#RRGGBB"`, eye shapes are names (`round`, etc.) |
+| `POST /face/expressions/<id>` | Change part of one. `{"ok": true, "ignored": [...]}` |
+| `POST /face/expressions` | Add one (`{"copy_of": id}` duplicates). `{"ok": true, "id": new id}` |
+| `DELETE /face/expressions/<id>` | Delete (the last one cannot be deleted) |
+| `GET /face/preview.png?id=<id>&w=<px>&h=<px>` | The expression rendered by the app as a PNG (eyes forward and open; up to 1024px per side). For smabo-web's preview |
+
+As in the app's editor, when both eyes are shared (`per_eye: false`) the right eye is a copy of the left; turning `per_eye` on starts from a copy of the left eye. When you change the schema, regenerate `test/face_schema.json` with `UPDATE_FACE_SCHEMA=1 flutter test test/face_schema_test.dart`.
+
+### Pairing with the brain
+
+To connect to smabo-brain with pairing on, pair once. It is the same mechanism as smabo-esp32 and smabo-sim (`lib/core/wire/brain_pairing.dart`).
+
+1. Create an invite code (`ABCD-EFGH`, valid 5 minutes, once) with **Devices → Add phone** in smabo-web
+2. Enter it in the app under **Settings → Connections → Invite code** and press **Pair** (or send `POST /config {"brain": {"invite": "ABCD-EFGH"}}` to the REST API of a phone that is not yet paired)
+3. The brain sends a token and a relay key; the app saves the token and only the SHA-256 of the relay key (shared_preferences). From then on it shows the token in the first frame of every connection
+
+After pairing, the REST API (8081) **accepts only requests relayed by the brain (with `X-Smabo-Relay-Key`)** (others get 401) and sends no CORS headers. smabo-web's Phone settings go through the brain's `/devices/app/...`. If you remove this phone in smabo-web (or reset the brain), the next connection returns "unauthorized", and the app forgets the pairing and accepts invites again. **Unpair** in the settings screen also forgets it.
+
+It still connects as before to a brain without pairing (the default, no `--pairing`), and to older brains or smabo-brain-ros that do not answer (after waiting 2 seconds for an answer).
+
+---
+
+## Setup
+
+### Requirements
+
+| Item | Version |
+|------|---------|
+| Flutter SDK | 3.44.1 (`~/development/flutter` in the examples below) |
+| Dart SDK | `>=3.2.0 <4.0.0` |
+| Platforms | Android / iOS |
+
+> Homebrew's Flutter may be old. The examples use `~/development/flutter/bin/flutter`.
+
+### 1. Check the environment
+
+```bash
+~/development/flutter/bin/flutter doctor
+```
+
+Check that the Android and iOS sections show no problems.
+
+### 2. Install dependencies
+
+```bash
+~/development/flutter/bin/flutter pub get
+```
+
+### 3. Prepare the device
+
+**Android**
+
+1. Enable developer options (Settings → tap the build number 7 times)
+2. Turn on USB debugging
+3. Connect to the PC by USB
+
+**iOS**
+
+1. Xcode must be installed
+2. Turn on "Developer Mode" on the iPhone (Settings → Privacy & Security)
+3. `open ios/Runner.xcworkspace` → set the Bundle ID and team in Signing & Capabilities
+4. Connect to the PC by USB
+
+### 4. Run
+
+```bash
+# list connected devices
+~/development/flutter/bin/flutter devices
+
+# run (with one device as is; with several, add -d <device-id>)
+~/development/flutter/bin/flutter run
+```
+
+### 5. Release build
+
+```bash
+# Android APK
+~/development/flutter/bin/flutter build apk --release
+
+# iOS (archiving and signing in Xcode are needed separately)
+~/development/flutter/bin/flutter build ios --release
+```
+
+---
+
+## Main dependencies
+
+| Package | Purpose |
+|---------|---------|
+| `provider` | State management |
+| `web_socket_channel` | WebSocket communication |
+| `shared_preferences` | Saving settings |
+| `speech_to_text` | Wake word detection |
+| `flutter_tts` | Text to speech (TTS) |
+| `flutter_webrtc` | Sending camera video (WebRTC) |
+| `record` | Recording speech |
+| `sensors_plus` | IMU sensors |
+| `geolocator` | GPS |
+| `permission_handler` | Camera, microphone and location permissions |
+| `vector_math` | Quaternion math (IMU/Pose) |
+| `flutter_colorpicker` | Color picker for customizing the face |
+
+---
+
+## Versions and compatibility
+
+Combine smabo repositories with the same minor number (`0.2.x`, etc.). The table is in
+[smabo-brain's README](https://github.com/smabo-smartphone-robot/smabo-brain/blob/main/README_en.md#versions-and-compatibility).
