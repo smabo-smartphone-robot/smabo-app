@@ -9,10 +9,57 @@ import '../core/wire/ros_compat.dart';
 
 /// A snapshot of the latest IMU values (SI units) for previews.
 class ImuSample {
-  const ImuSample(this.accel, this.gyro, this.roll, this.pitch, this.yaw);
+  const ImuSample(this.accel, this.gyro, this.roll, this.pitch, this.yaw,
+      [this.stamp]);
   final List<double> accel; // m/s^2
   final List<double> gyro; // rad/s
   final double roll, pitch, yaw; // rad
+  final DateTime? stamp; // when the gyroscope sample was measured
+}
+
+/// Turns accelerometer + gyroscope events into IMU samples, one per gyroscope
+/// event, at most [rateHz], stamped with that event's measurement time.
+///
+/// The phone's sensor events carry the time they were measured (sensors_plus
+/// maps the platform's sensor clock onto the wall clock). Visual-inertial
+/// odometry pairs each camera frame with the IMU samples around it, so the
+/// stamp must be that time, not when the sample is sent. Orientation is
+/// integrated from the gyroscope over the time between samples and pulled
+/// toward gravity from the accelerometer (complementary filter).
+class ImuFusion {
+  ImuFusion(this.rateHz);
+
+  final int rateHz;
+  List<double> _accel = [0, 0, 9.81];
+  double _roll = 0, _pitch = 0, _yaw = 0;
+  DateTime? _last; // stamp of the last sample out
+
+  void onAccel(double x, double y, double z) => _accel = [x, y, z];
+
+  /// The sample for a gyroscope event measured at [t], or null when it comes
+  /// sooner than [rateHz] allows (Android may deliver faster than asked) or
+  /// out of order.
+  ImuSample? onGyro(double x, double y, double z, DateTime t) {
+    final last = _last;
+    if (last != null) {
+      final dt = t.difference(last).inMicroseconds / 1e6;
+      // 0.8: let samples a little early through, so jitter does not halve the rate
+      if (dt < 0.8 / rateHz) return null;
+      if (dt <= 1) {
+        _roll += x * dt;
+        _pitch += y * dt;
+        _yaw += z * dt;
+      }
+    }
+    _last = t;
+    final ax = _accel[0], ay = _accel[1], az = _accel[2];
+    final accelRoll = math.atan2(ay, az);
+    final accelPitch = math.atan2(-ax, math.sqrt(ay * ay + az * az));
+    const alpha = 0.98;
+    _roll = alpha * _roll + (1 - alpha) * accelRoll;
+    _pitch = alpha * _pitch + (1 - alpha) * accelPitch;
+    return ImuSample(List.of(_accel), [x, y, z], _roll, _pitch, _yaw, t);
+  }
 }
 
 /// Publishes phone IMU (`sensor_msgs/Imu`) and GPS (`sensor_msgs/NavSatFix`)
@@ -20,26 +67,19 @@ class ImuSample {
 /// app mode.
 ///
 /// The caller supplies a [publish] sink (topic, msg) — wired to the brain
-/// [WsClient]. Orientation is integrated cheaply from the gyroscope and
-/// corrected toward gravity from the accelerometer (complementary filter), as
-/// phones expose no absolute orientation through sensors_plus directly.
+/// [WsClient]. The IMU is sent once per gyroscope event (see [ImuFusion]); the
+/// on-screen preview gets at most [previewHz] of them.
 class SensorService {
   SensorService(this._publish);
 
   final void Function(String topic, Map<String, dynamic> msg) _publish;
 
+  static const previewHz = 20;
+
   StreamSubscription<AccelerometerEvent>? _accelSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
   StreamSubscription<Position>? _gpsSub;
-  Timer? _imuTimer;
-
-  // Latest raw samples.
-  List<double> _accel = [0, 0, 9.81];
-  List<double> _gyro = [0, 0, 0];
-
-  // Complementary-filter orientation estimate (roll, pitch, yaw).
-  double _roll = 0, _pitch = 0, _yaw = 0;
-  DateTime _lastImu = DateTime.now();
+  DateTime? _lastPreview;
 
   bool _imuOn = false;
   bool _gpsOn = false;
@@ -55,60 +95,48 @@ class SensorService {
   Stream<Position> get gpsStream => _gpsController.stream;
 
   // ----------------------------------------------------------------- IMU
-  void startImu({int rateHz = 20}) {
-    if (_imuOn) return;
+  /// Starts the IMU at [rateHz], or restarts it at that rate when running.
+  void startImu({int rateHz = 100}) {
+    if (_imuOn) stopImu();
     _imuOn = true;
-    _accelSub = accelerometerEventStream().listen((e) {
-      _accel = [e.x, e.y, e.z];
+    final fusion = ImuFusion(rateHz);
+    final period = Duration(microseconds: (1e6 / rateHz).round());
+    _accelSub = accelerometerEventStream(samplingPeriod: period)
+        .listen((e) => fusion.onAccel(e.x, e.y, e.z));
+    _gyroSub = gyroscopeEventStream(samplingPeriod: period).listen((e) {
+      final s = fusion.onGyro(e.x, e.y, e.z, e.timestamp);
+      if (s != null) _publishImu(s);
     });
-    _gyroSub = gyroscopeEventStream().listen((e) {
-      _gyro = [e.x, e.y, e.z];
-    });
-    final period = Duration(milliseconds: (1000 / rateHz).round());
-    _lastImu = DateTime.now();
-    _imuTimer = Timer.periodic(period, (_) => _publishImu());
   }
 
   void stopImu() {
     _imuOn = false;
-    _imuTimer?.cancel();
     _accelSub?.cancel();
     _gyroSub?.cancel();
-    _imuTimer = null;
     _accelSub = null;
     _gyroSub = null;
   }
 
-  void _publishImu() {
-    final now = DateTime.now();
-    final dt = now.difference(_lastImu).inMicroseconds / 1e6;
-    _lastImu = now;
-    if (dt <= 0 || dt > 1) return;
-
-    // Integrate gyro.
-    _roll += _gyro[0] * dt;
-    _pitch += _gyro[1] * dt;
-    _yaw += _gyro[2] * dt;
-
-    // Correct roll/pitch toward gravity (complementary filter).
-    final ax = _accel[0], ay = _accel[1], az = _accel[2];
-    final accelRoll = math.atan2(ay, az);
-    final accelPitch = math.atan2(-ax, math.sqrt(ay * ay + az * az));
-    const alpha = 0.98;
-    _roll = alpha * _roll + (1 - alpha) * accelRoll;
-    _pitch = alpha * _pitch + (1 - alpha) * accelPitch;
-
-    final q = quaternionFromEuler(_roll, _pitch, _yaw);
+  void _publishImu(ImuSample s) {
+    final q = quaternionFromEuler(s.roll, s.pitch, s.yaw);
     _publish(
       RosTopics.imu,
       RosMessages.imu(
         orientation: vm.Quaternion(q.x, q.y, q.z, q.w),
-        angularVelocity: _gyro,
-        linearAcceleration: _accel,
+        angularVelocity: s.gyro,
+        linearAcceleration: s.accel,
+        stamp: s.stamp,
       ),
     );
-    lastImu = ImuSample(List.of(_accel), List.of(_gyro), _roll, _pitch, _yaw);
-    if (!_imuController.isClosed) _imuController.add(lastImu!);
+    lastImu = s;
+    final now = DateTime.now();
+    final last = _lastPreview;
+    if (last != null &&
+        now.difference(last).inMicroseconds < 1e6 / previewHz) {
+      return;
+    }
+    _lastPreview = now;
+    if (!_imuController.isClosed) _imuController.add(s);
   }
 
   // ----------------------------------------------------------------- GPS

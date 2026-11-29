@@ -11,7 +11,7 @@ void main() {
     final j = phoneConfigToJson(AppSettings());
     expect(j.keys.toSet(), {'brain', 'http', 'sensors', 'voice', 'speech', 'face', 'app'});
     expect(j['http'], {'port': 8081});
-    expect(j['sensors']['imu'], {'enabled': false, 'rate_hz': 20});
+    expect(j['sensors']['imu'], {'enabled': false, 'rate_hz': 100});
     expect(j['face']['expression'], 'Normal');
     expect(j['face']['expressions'], containsAllInOrder(['Normal', 'Sleepy', 'Angry']));
     expect(j['app']['schema'], 1);
