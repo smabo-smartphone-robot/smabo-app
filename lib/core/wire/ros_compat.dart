@@ -106,18 +106,21 @@ class RosProtocol {
   }
 }
 
-/// A ROS time `{sec, nanosec}` from the current wall clock.
-Map<String, dynamic> rosTimeNow() {
-  final us = DateTime.now().microsecondsSinceEpoch;
+/// A ROS time `{sec, nanosec}` from a wall-clock time.
+Map<String, dynamic> rosTime(DateTime t) {
+  final us = t.microsecondsSinceEpoch;
   return {
     'sec': us ~/ 1000000,
     'nanosec': (us % 1000000) * 1000,
   };
 }
 
-/// A `std_msgs/Header` with the current stamp and the given frame.
-Map<String, dynamic> rosHeader(String frameId) {
-  return {'stamp': rosTimeNow(), 'frame_id': frameId};
+/// A ROS time `{sec, nanosec}` from the current wall clock.
+Map<String, dynamic> rosTimeNow() => rosTime(DateTime.now());
+
+/// A `std_msgs/Header` with the given frame, stamped [stamp] (default: now).
+Map<String, dynamic> rosHeader(String frameId, {DateTime? stamp}) {
+  return {'stamp': rosTime(stamp ?? DateTime.now()), 'frame_id': frameId};
 }
 
 /// Builders and parsers for the ROS message bodies exchanged with the brain.
@@ -171,13 +174,15 @@ class RosMessages {
   /// Build a sensor_msgs/Imu from accelerometer (m/s^2), gyroscope (rad/s) and
   /// an orientation quaternion. Unknown covariances are left as zeros except a
   /// leading -1 sentinel is NOT used (we report the data we have).
+  /// [stamp] is when the sample was measured (default: now).
   static Map<String, dynamic> imu({
     required vm.Quaternion orientation,
     required List<double> angularVelocity,
     required List<double> linearAcceleration,
+    DateTime? stamp,
   }) {
     return {
-      'header': rosHeader('imu_link'),
+      'header': rosHeader('imu_link', stamp: stamp),
       'orientation': {
         'x': orientation.x,
         'y': orientation.y,
