@@ -48,6 +48,12 @@ const ja = <String, String>{
   'Save': '保存',
   'Send outside': '外部に送信するデータ',
   'Image processing results (/vision/*)': '画像処理の結果 (/vision/*)',
+  'Odometry': 'オドメトリ',
+  'Compute odometry': 'オドメトリを計算する',
+  "Work out the position and heading (/odom) from the ESP32's wheel speeds. Off: smabo-web shows no odometry; a program outside can compute it from the wheel speeds instead.":
+      'ESP32 の車輪の速さから、位置と向き（/odom）を計算します。オフにすると smabo-web にオドメトリが出なくなります。外部のプログラムが車輪の速さから計算することもできます。',
+  'Odometry (/odom)': 'オドメトリ (/odom)',
+  'Wheel speeds (/wheel_vel)': '車輪の速さ (/wheel_vel)',
   'Video (WebRTC)': '映像 (WebRTC)',
   'Text recognised on this phone (/speech/recognized)': 'このスマホで認識した文字 (/speech/recognized)',
   'Audio (/speech/audio), not recognised on this phone': '音声データ (/speech/audio)。このスマホでは認識しません',

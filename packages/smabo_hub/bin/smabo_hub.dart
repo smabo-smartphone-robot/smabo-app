@@ -1,6 +1,8 @@
 /// Run the smabo hub on a PC (development, smabo-sim, or a robot without a phone app).
 ///
-///   dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web <smabo-web/dist or smabo-web-x.y.z.zip>]
+///   dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web <smabo-web/dist or smabo-web-x.y.z.zip>] [--no-odom]
+///
+/// --no-odom: do not work out /odom from /wheel_vel (as the app's "Compute odometry" off).
 library;
 
 import 'dart:io';
@@ -14,12 +16,13 @@ Future<void> main(List<String> args) async {
   }
 
   if (args.contains('-h') || args.contains('--help')) {
-    stdout.writeln('usage: dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web DIR|ZIP]');
+    stdout.writeln('usage: dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web DIR|ZIP] [--no-odom]');
     return;
   }
   final port = int.parse(opt('--port') ?? '9090');
   final host = opt('--host') ?? '0.0.0.0';
   final hub = Hub(web: opt('--web') == null ? null : WebFiles.open(opt('--web')!));
+  hub.odomEnabled = !args.contains('--no-odom');
   await hub.start(address: host, port: port);
   ProcessSignal.sigint.watch().listen((_) async {
     await hub.stop();

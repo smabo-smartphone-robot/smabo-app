@@ -74,6 +74,24 @@ void main() {
     expect(got.lastWhere((f) => f['topic'] == '/wheel_vel')['msg'], {'left': -0.1, 'right': 0.1, 'dt': 0.1});
   });
 
+  test('with the odometry off, /wheel_vel passes on and no /odom is made', () async {
+    final e = await esp32(hub);
+    final w = await web(hub);
+    final x = await ext(hub);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await w.drain(0);
+    await x.drain(0);
+    hub.odomEnabled = false;
+    e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+    for (final got in [topics(await w.drain()), topics(await x.drain())]) {
+      expect(got, contains('/wheel_vel'));
+      expect(got, isNot(contains('/odom')));
+    }
+    hub.odomEnabled = true;
+    e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+    expect(topics(await w.drain()), contains('/odom'));
+  });
+
   test('frames before the role is known are ignored', () async {
     final e = await esp32(hub);
     final stranger = await TestWs.connect(hub.port);
@@ -240,6 +258,27 @@ void main() {
       final got = topics(await x.drain());
       expect(got, contains('/vision/markers'));
       expect(got, isNot(contains('/speech/recognized')));
+    });
+
+    test('ext gets /odom and /wheel_vel unless they are withheld; web always does', () async {
+      final e = await esp32(hub);
+      final w = await web(hub);
+      final x = await ext(hub);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await w.drain(0);
+      await x.drain(0);
+      hub.extWithheld = {'/wheel_vel'};
+      e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      var got = topics(await x.drain());
+      expect(got, contains('/odom'));
+      expect(got, isNot(contains('/wheel_vel')));
+      expect(topics(await w.drain()), containsAll(['/odom', '/wheel_vel']));
+
+      hub.extWithheld = {'/odom'};
+      e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      got = topics(await x.drain());
+      expect(got, contains('/wheel_vel'));
+      expect(got, isNot(contains('/odom')));
     });
   });
 

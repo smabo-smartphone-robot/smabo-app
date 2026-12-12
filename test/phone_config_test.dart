@@ -9,7 +9,8 @@ import 'package:smabo/services/config_server.dart';
 void main() {
   test('settings tree follows the shared schema (smabo-sim serves the same)', () {
     final j = phoneConfigToJson(AppSettings());
-    expect(j.keys.toSet(), {'http', 'sensors', 'voice', 'speech', 'face', 'app'});
+    expect(j.keys.toSet(), {'http', 'sensors', 'voice', 'odometry', 'speech', 'face', 'app'});
+    expect(j['odometry'], {'enabled': true, 'send_odom': true, 'send_wheel_vel': false});
     expect(j['http'], {'port': 8081});
     expect(j['sensors']['imu'], {'enabled': false, 'rate_hz': 100});
     expect(j['face']['expression'], 'Normal');

@@ -47,7 +47,8 @@ flowchart LR
 | **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
 | **Voice input** | After the wake word "smabo" (or tapping the screen), the phone turns what is said into text and sends it on `/speech/recognized` |
 | **Speech** | Receives `/speech/say` (String), reads it aloud with TTS and shows a speech bubble |
-| **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio |
+| **Odometry** | Works out the pose and heading from the ESP32's wheel speeds (`/wheel_vel`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
+| **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry, wheel speeds. Sending the raw data (audio, video, wheel speeds) instead of the phone's results lets the program outside process it itself |
 
 ---
 
@@ -129,6 +130,7 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
               "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
   "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
               "send_text": true, "send_audio": false},
+  "odometry": {"enabled": true, "send_odom": true, "send_wheel_vel": false},
   "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},

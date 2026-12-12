@@ -39,6 +39,13 @@ class HubService {
     _hub?.extWithheld = topics;
   }
 
+  /// Whether the hub works out `/odom` from the ESP32's `/wheel_vel`.
+  bool _odom = true;
+  set odomEnabled(bool on) {
+    _odom = on;
+    _hub?.odomEnabled = on;
+  }
+
   Future<void> start() async {
     if (_hub != null) return;
     WebFiles? web;
@@ -52,7 +59,9 @@ class HubService {
     final hub = Hub(web: web, inApp: true, log: (m) => _log('hub: $m'))..onClientsChanged = onChange;
     try {
       await hub.start(address: InternetAddress.anyIPv4.address, port: AppSettings.hubPort);
-      _hub = hub..extWithheld = _withheld;
+      _hub = hub
+        ..extWithheld = _withheld
+        ..odomEnabled = _odom;
       error = null;
       _log('hub: listening on :${AppSettings.hubPort}${webBundled ? ' (with smabo-web)' : ''}');
       final m = MdnsResponder(mdnsName, log: _log);

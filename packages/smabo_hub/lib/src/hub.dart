@@ -18,7 +18,8 @@
 ///   app   → /cmd_vel, /servo/command (image-processing tracking) → esp32;
 ///           /webrtc/offer, /webrtc/app_ice, /speech/audio → ext; the rest → web
 ///           (and to ext when it reads the topic)
-///   esp32 → /wheel_vel is integrated into /odom; everything → web (and ext);
+///   esp32 → /wheel_vel is integrated into /odom (unless [Hub.odomEnabled] is off);
+///           everything → web (and ext);
 ///           /config and /joint_states also → app (the tracking needs the joints)
 ///   ext   → /cmd_vel, /servo/command → esp32; /expression, /look_at,
 ///           /speech/say, /webrtc/answer → app; the rest → web
@@ -131,6 +132,10 @@ class Hub {
   final Map<String, Set<Conn>> _byRole = {for (final r in roles) r: {}};
   final control = Control();
   final odom = Odometry();
+
+  /// Off: `/wheel_vel` is passed on as it is and no `/odom` is made (a
+  /// program outside may integrate it itself).
+  bool odomEnabled = true;
   int _webCount = 0;
   // Where each device's REST API is: role → (url, connection that announced it)
   final Map<String, (String, Conn)> _deviceUrls = {};
@@ -412,13 +417,13 @@ class Hub {
   void _fromEsp32(String topic, Map<String, dynamic> frame) {
     final text = jsonEncode(frame);
     final msg = frame['msg'] is Map ? frame['msg'] as Map : const {};
-    if (topic == '/wheel_vel') {
+    if (topic == '/wheel_vel' && odomEnabled) {
       double n(Object? v) => v is num ? v.toDouble() : 0.0;
       final r = odom.integrate(n(msg['left']), n(msg['right']), n(msg['dt']));
       if (r != null) {
         final o = frames.odom(r);
         _sendRole('web', o);
-        _sendRole('ext', o);
+        _alsoExt('/odom', o);
       }
     } else if (topic == '/config') {
       final cfg = frames.dataJson(frame);
