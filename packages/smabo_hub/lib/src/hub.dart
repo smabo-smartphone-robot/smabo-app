@@ -143,6 +143,16 @@ class Hub {
   String? _visionConfigFrame;
   late final Gateway _gateway = Gateway(this);
 
+  /// The last REST request relayed to each device (app, esp32): when, and
+  /// whether the device answered. Only browsers (smabo-web) send them.
+  final Map<String, (DateTime, bool)> restLast = {};
+
+  /// A REST request to the device of [role] was relayed ([ok]: it answered).
+  void restRelayed(String role, bool ok) {
+    restLast[role] = (DateTime.now(), ok);
+    onClientsChanged?.call();
+  }
+
   int get port => _server?.port ?? 0;
   int count(String role) => _byRole[role]!.length;
   bool get extConnected => count('ext') > 0;

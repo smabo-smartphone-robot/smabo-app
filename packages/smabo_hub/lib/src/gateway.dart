@@ -95,10 +95,12 @@ class Gateway {
       if (ct != null) req.response.headers.set('content-type', ct);
       req.response.add(bytes);
       await req.response.close();
+      hub.restRelayed(role, true);
     } on _HttpError {
       rethrow;
     } catch (e) {
       hub.log('relay to $url failed: $e');
+      hub.restRelayed(role, false);
       throw _HttpError(504, 'device_unreachable', 'The device did not answer');
     }
   }

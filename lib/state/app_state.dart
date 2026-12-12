@@ -34,7 +34,7 @@ class AppState extends ChangeNotifier {
     connections = ConnectionManager();
     hub = HubService(log: _addLog, onChange: _notify);
     sensors = SensorService(_publishToServer);
-    webrtc = WebRtcService(_publishToServer);
+    webrtc = WebRtcService(_publishToServer, onChange: _notify);
     vision = VisionService(
       publish: _publishToServer,
       captureFrame: webrtc.captureFrame,
@@ -403,10 +403,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Speech is recognised here, or recorded instead when the audio goes
-  /// outside (the mic serves one at a time). The text goes outside unless
-  /// withheld at the hub.
+  /// outside (the mic serves one at a time; with the text too, the recording
+  /// is recognised afterwards). The text goes outside unless withheld at the hub.
   void _applySpeechRoute() {
     speech.recordAudio = settings.sendAudio && _extConnected;
+    speech.recognizeRecording = settings.sendText;
     _applyWithheld();
   }
 
@@ -438,13 +439,11 @@ class AppState extends ChangeNotifier {
   /// What is sent outside: 'text', 'audio', 'results', 'video', 'odom' or 'wheel_vel'.
   Future<void> setSendOutside(String what, bool on) async {
     switch (what) {
-      // one or the other: recognising and recording cannot share the mic
+      // both may be on: the recording is then also recognised (Android 13+)
       case 'text':
         settings.sendText = on;
-        if (on) settings.sendAudio = false;
       case 'audio':
         settings.sendAudio = on;
-        if (on) settings.sendText = false;
       case 'results':
         settings.sendResults = on;
       case 'video':

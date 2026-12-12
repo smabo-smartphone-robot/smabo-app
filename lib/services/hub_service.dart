@@ -32,6 +32,13 @@ class HubService {
   /// app's own connection), esp32, ext (a program outside the phone).
   int count(String role) => _hub?.count(role) ?? 0;
 
+  /// The REST address the device of [role] (esp32, app) announced, or null.
+  String? deviceUrl(String role) => _hub?.deviceUrl(role);
+
+  /// The last REST request smabo-web made to the device of [role] through
+  /// the hub: when, and whether the device answered.
+  (DateTime, bool)? restLast(String role) => _hub?.restLast[role];
+
   /// Topics not handed to an extension (what is not sent outside).
   Set<String> _withheld = {};
   set extWithheld(Set<String> topics) {

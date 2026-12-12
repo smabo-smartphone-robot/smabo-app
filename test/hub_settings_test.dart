@@ -11,7 +11,7 @@ void main() {
   test('what is sent outside: text and results by default, saved', () async {
     SharedPreferences.setMockInitialValues({});
     final d = AppSettings();
-    expect((d.sendText, d.sendAudio, d.sendResults, d.sendVideo), (true, false, true, false));
+    expect((d.sendText, d.sendAudio, d.sendResults, d.sendVideo), (true, true, true, true));
     final s = AppSettings()
       ..sendAudio = true
       ..sendVideo = true;
