@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../services/speech_service.dart';
 import '../../state/app_state.dart';
 import '../../core/i18n/i18n.dart';
+import '../settings/connection_status.dart';
 
 /// Slim top overlay: the hub (on this phone: who is connected to it; on a PC:
 /// the link to it) and a voice indicator.
@@ -17,7 +18,7 @@ class StatusBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         children: [
-          _HubBadge(state: state),
+          Flexible(child: _HubBadge(state: state)),
           if (state.protocolWarning != null) ...[
             const SizedBox(width: 8),
             Tooltip(
@@ -38,8 +39,8 @@ class StatusBar extends StatelessWidget {
   }
 }
 
-/// The devices connected to the hub on this phone: the ESP32 always,
-/// a program outside the phone only while one is connected. If the hub could not start, says so.
+/// What is connected to the hub on this phone (smabo-web, the ESP32, an
+/// extension), one lamp per way of talking. If the hub could not start, says so.
 class _HubBadge extends StatelessWidget {
   const _HubBadge({required this.state});
   final AppState state;
@@ -50,16 +51,8 @@ class _HubBadge extends StatelessWidget {
     if (!hub.running) {
       return _Lamp(on: false, error: true, label: tr('Not accepting connections'));
     }
-    final esp32 = hub.count('esp32') > 0;
-    return Row(
-      children: [
-        _Lamp(on: esp32, label: esp32 ? tr('ESP32 connected') : tr('ESP32 not connected')),
-        if (hub.count('ext') > 0) ...[
-          const SizedBox(width: 12),
-          _Lamp(on: true, label: tr('External program connected')),
-        ],
-      ],
-    );
+    // the same lamps as the settings' Connections, on one line
+    return ConnectionStatus(state: state, compact: true);
   }
 }
 

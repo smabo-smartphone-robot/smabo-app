@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -25,9 +27,11 @@ enum VoiceState { idle, listeningForWake, recognizing }
 /// When [recordAudio] is on (to send the audio outside, for speech recognition
 /// there), the utterance is instead **recorded** ([record], 16 kHz mono PCM)
 /// until a short silence, wrapped as a WAV and emitted (base64) on [onAudio];
-/// the app sends it as `/speech/audio`. Not both: while the platform
-/// recogniser listens, a recording gets only silence (seen on a Galaxy S25,
-/// peak RMS 4), so the mic serves one of them at a time.
+/// the app sends it as `/speech/audio`. The mic serves one of them at a time:
+/// while the platform recogniser listens, a recording gets only silence (seen
+/// on a Galaxy S25, peak RMS 4). To send the text as well
+/// ([recognizeRecording]), the recording itself is recognised afterwards
+/// (Android 13+: AudioRecognizer.kt).
 ///
 /// Wake-word matching is fuzzy because a Japanese recogniser transcribes
 /// "smabo" as katakana (e.g. スマホ / スマボ), not the latin word — so we match
@@ -60,6 +64,10 @@ class SpeechService {
 
   /// Record the utterance (to send the audio outside) instead of recognising it.
   bool recordAudio = false;
+
+  /// With [recordAudio]: also recognise the recording and emit the text on
+  /// [onRecognized] (Android only).
+  bool recognizeRecording = false;
 
   // The parts of the current utterance still running (recognition, recording).
   int _parts = 0;
@@ -394,11 +402,38 @@ class SpeechService {
       final wav = _buildWav(pcm, _sampleRate, 1, 16);
       _log('🎤 Utterance recorded (${pcm.length} B PCM, peak RMS ${_peakRms.round()})');
       if (!_audioController.isClosed) _audioController.add(base64Encode(wav));
+      if (recognizeRecording) unawaited(_recognizeRecording(pcm));
     } else {
       _log('(no speech captured, peak RMS ${_peakRms.round()})');
     }
     // The wake recogniser reacquires the mic after a delay (see _partDone).
     _partDone();
+  }
+
+  static const _audioStt = MethodChannel('smabo/audio_stt');
+
+  /// Recognise [pcm] (already recorded, 16 kHz mono) with the platform
+  /// recogniser (Android 13+, AudioRecognizer.kt) and emit the text.
+  Future<void> _recognizeRecording(Uint8List pcm) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    // the recogniser now and then ends early with no match (error 7) on a
+    // recording it reads fine the next time (seen on a Galaxy S25): try twice
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      try {
+        final r = await _audioStt.invokeMapMethod<String, dynamic>('recognize',
+            {'pcm': pcm, 'rate': _sampleRate, 'locale': _localeId.replaceAll('_', '-')});
+        final text = r?['text'] as String?;
+        if (text != null && text.isNotEmpty) {
+          _log('📝 Recognised from the recording: "$text"');
+          if (!_recognizedController.isClosed) _recognizedController.add(text);
+          return;
+        }
+        _log('(nothing recognised from the recording, error ${r?['error']}, try $attempt)');
+      } catch (e) {
+        _log('recognising the recording failed: $e');
+        return;
+      }
+    }
   }
 
   /// RMS amplitude of a little-endian 16-bit PCM chunk (0..32767-ish).

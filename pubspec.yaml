@@ -70,6 +70,9 @@ dependencies:
   # Face customisation: colour picker + image picker
   flutter_colorpicker: ^1.1.0
   record: ^7.1.0
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
+  webview_flutter_wkwebview: ^3.26.2
 
 dev_dependencies:
   flutter_test:

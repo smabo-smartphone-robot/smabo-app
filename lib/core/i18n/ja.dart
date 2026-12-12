@@ -7,34 +7,22 @@ const ja = <String, String>{
   'Language': '言語',
   'Auto (phone language)': '自動（スマホの言語）',
   'Connections': '接続',
+  'Connection status': '通信状態',
+  'Open smabo-web': 'smabo-webを開く',
+  'Other settings': 'その他の設定',
+  'Sensors, image processing, odometry, voice and other settings are changed in smabo-web.':
+      'センサー・画像処理・オドメトリ・音声などの設定は、smabo-web で変更します。',
+  'Close': '閉じる',
+  'Reload': '再読み込み',
+  'Portrait': '縦向きにする',
+  'Landscape': '横向きにする',
+  'Could not open smabo-web: {error}': 'smabo-web を開けませんでした: {error}',
   'Camera': 'カメラ',
   'IMU': 'IMU',
   'GPS': 'GPS',
-  'Sensor preview': 'センサーのプレビュー',
   'Voice': '音声',
-  'Overlay UI': '画面のボタン',
   'Log': 'ログ',
-  'Settings saved': '設定を保存しました',
-  'Lens: ': 'レンズ: ',
-  'Speech (TTS) language': '読み上げの言語 (TTS)',
-  'Recognition locale': '音声認識の言語',
-  'Front': '前面',
-  'Back': '背面',
-  'Publish rate (Hz)': '送信の頻度 (Hz)',
-  'Wake word': 'ウェイクワード',
-  'Read aloud received text (TTS)': '届いた文章を読み上げる (TTS)',
-  'Speak text received on /speech/say. Also toggleable from the face screen.':
-      '/speech/say で届いた文章を読み上げます。顔の画面からも切り替えられます。',
-  'Show received text as a speech bubble': '届いた文章を吹き出しで表示する',
-  'Display text received on /speech/say over the face. Also toggleable from the face screen.':
-      '/speech/say で届いた文章を顔の上に表示します。顔の画面からも切り替えられます。',
-  'Ignore repeated text': '同じ文章をくり返さない',
-  'Skip a /speech/say message identical to the previous one (e.g. vision repeating the same AR/QR text every frame).':
-      '/speech/say で前と同じ文章が届いたら飛ばします（画像処理が同じ AR / QR の文字を毎フレーム送るときなど）。',
-  'Auto-hide overlay UI': '画面のボタンを自動で隠す',
-  'Hide the status / sensor / settings buttons after a delay. Double-tap the screen to show them again.':
-      'しばらくすると、状態・センサー・設定のボタンを隠します。画面をダブルタップすると、また表示します。',
-  'Hide after (seconds)': '隠すまでの時間（秒）',
+
   // Connections
   '(no Wi-Fi address yet)': '（まだ Wi-Fi のアドレスがありません）',
   'smabo-web is not bundled: run tools/fetch_web.sh before building':
@@ -42,32 +30,22 @@ const ja = <String, String>{
   'smabo-app cannot accept connections: {error}': 'smabo-app が接続を受け付けられません: {error}',
   'Protocol mismatch': 'プロトコルの不一致',
   'Not accepting connections': '接続を受け付けていません',
-  'ESP32 connected': 'ESP32 接続中',
-  'ESP32 not connected': 'ESP32 未接続',
-  'External program connected': '外部のプログラム接続中',
   'Save': '保存',
-  'Send outside': '外部に送信するデータ',
-  'Image processing results (/vision/*)': '画像処理の結果 (/vision/*)',
-  'Odometry': 'オドメトリ',
-  'Compute odometry': 'オドメトリを計算する',
-  "Work out the position and heading (/odom) from the ESP32's wheel speeds. Off: smabo-web shows no odometry; a program outside can compute it from the wheel speeds instead.":
-      'ESP32 の車輪の速さから、位置と向き（/odom）を計算します。オフにすると smabo-web にオドメトリが出なくなります。外部のプログラムが車輪の速さから計算することもできます。',
-  'Odometry (/odom)': 'オドメトリ (/odom)',
-  'Wheel speeds (/wheel_vel)': '車輪の速さ (/wheel_vel)',
-  'Video (WebRTC)': '映像 (WebRTC)',
-  'Text recognised on this phone (/speech/recognized)': 'このスマホで認識した文字 (/speech/recognized)',
-  'Audio (/speech/audio), not recognised on this phone': '音声データ (/speech/audio)。このスマホでは認識しません',
-  'Nothing': '送らない',
-  'Sent only while a program outside the phone (such as one on a PC) is connected.':
-      'スマホの外のプログラム（PC など）がつながっているときだけ送ります。',
-  ' (nothing outside is connected now)': '（今は外部につながっていません）',
+
+  "Frames per second the phone processes (smabo-app takes at most 10). Higher is smoother for gaze / servo / drive following, but uses more of the phone's CPU.":
+      'スマホが 1 秒に処理するフレーム数（smabo-app は最大 10）。高いほど視線・サーボ・走行の追従がなめらかになりますが、スマホの CPU を多く使います。',
+
+  'Extension (smabo-ros etc.)': '外部端末（smabo-ros など）',
+  'Extension': '外部端末',
+  'connected': 'つながっている',
+  'not connected': 'つながっていない',
+  'no answer': '応答なし',
+  'Green: connected': '緑：つながっている',
+  'Red: no answer': '赤：応答がない',
+
   'Cancel': 'キャンセル',
   // Sensor preview
-  'Camera (WebRTC)': 'カメラ (WebRTC)',
-  'Turn on to preview': 'オンにするとプレビューします',
-  'Watch the video in the browser (smabo-web)': '映像はブラウザ（smabo-web）で確認してください',
-  'Waiting for IMU…': 'IMU を待っています…',
-  'Waiting for GPS fix…': 'GPS の測位を待っています…',
+
   // Face screen
   'Face settings': '顔の設定',
   'Random': 'ランダム',

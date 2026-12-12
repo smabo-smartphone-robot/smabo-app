@@ -5,6 +5,8 @@ import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     // Android drops incoming multicast unless an app holds this lock. The hub's
@@ -23,6 +25,13 @@ class MainActivity : FlutterActivity() {
             setReferenceCounted(false)
             acquire()
         }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        // speech recognition of an utterance already recorded (AudioRecognizer)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "smabo/audio_stt")
+            .setMethodCallHandler(AudioRecognizer(applicationContext))
     }
 
     override fun onDestroy() {

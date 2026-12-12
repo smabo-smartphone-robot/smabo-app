@@ -9,12 +9,12 @@ import 'face_expression.dart';
 class AppSettings {
   AppSettings({
     this.sendText = true,
-    this.sendAudio = false,
+    this.sendAudio = true,
     this.sendResults = true,
-    this.sendVideo = false,
+    this.sendVideo = true,
     this.odomEnabled = true,
     this.sendOdom = true,
-    this.sendWheelVel = false,
+    this.sendWheelVel = true,
     this.language = 'auto',
     this.cameraFront = true,
     this.imuRateHz = 100,
@@ -40,7 +40,7 @@ class AppSettings {
   bool sendText;
 
   /// the recorded utterance (`/speech/audio`, for speech recognition there;
-  /// not with [sendText]: the utterance is then recorded, not recognised),
+  /// with [sendText] too, the recording is also recognised here, Android 13+),
   bool sendAudio;
 
   /// this phone's image processing results (`/vision/detections`, `/vision/markers`),
@@ -165,12 +165,12 @@ class AppSettings {
     return AppSettings(
       // speechToExtension / cameraToExtension: the earlier either-or settings
       sendText: b('sendText', !b('speechToExtension', false)),
-      sendAudio: b('sendAudio', b('speechToExtension', false)),
+      sendAudio: b('sendAudio', b('speechToExtension', true)),
       sendResults: b('sendResults', true),
-      sendVideo: b('sendVideo', b('cameraToExtension', false)),
+      sendVideo: b('sendVideo', b('cameraToExtension', true)),
       odomEnabled: b('odomEnabled', true),
       sendOdom: b('sendOdom', true),
-      sendWheelVel: b('sendWheelVel', false),
+      sendWheelVel: b('sendWheelVel', true),
       language: s('language', 'auto'),
       cameraFront: b('cameraFront', true),
       imuRateHz: i('imuRateHz', 100),
