@@ -49,7 +49,8 @@ flowchart LR
 | **カメラ映像** | WebRTC で smabo-web へ映像を送信。画像処理（顔・色・ArUco・QR）もスマホで行い、結果を `/vision/detections`・`/vision/markers` で送る |
 | **音声入力** | ウェイクワード「smabo」（または画面タップ）のあとの発話をスマホで文字にして `/speech/recognized` で送る |
 | **発話** | `/speech/say`（String）を受信して TTS で読み上げ、吹き出しを表示 |
-| **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データのうち、設定で選んだものを送る |
+| **オドメトリ** | ESP32 の車輪の速さ（`/wheel_vel`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
+| **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データ・オドメトリ・車輪の速さのうち、設定で選んだものを送る。スマホで処理した結果の代わりに元のデータ（音声・映像・車輪の速さ）を送れば、外部のプログラムが自分で処理できる |
 
 ---
 
@@ -131,6 +132,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
               "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
   "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
               "send_text": true, "send_audio": false},
+  "odometry": {"enabled": true, "send_odom": true, "send_wheel_vel": false},
   "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},

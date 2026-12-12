@@ -100,6 +100,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
 
           const SizedBox(height: 24),
+          _section('Odometry'),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('Compute odometry')),
+            subtitle: Text(tr(
+                'Work out the position and heading (/odom) from the ESP32\'s '
+                'wheel speeds. Off: smabo-web shows no odometry; a program '
+                'outside can compute it from the wheel speeds instead.')),
+            value: _draft.odomEnabled,
+            onChanged: (v) {
+              setState(() => _draft.odomEnabled = v);
+              state.setOdomEnabled(v);
+            },
+          ),
+          _sendOutside(state, [
+            (tr('Odometry (/odom)'), 'odom', _draft.sendOdom),
+            (tr('Wheel speeds (/wheel_vel)'), 'wheel_vel', _draft.sendWheelVel),
+          ]),
+
+          const SizedBox(height: 24),
           _section('IMU'),
           _intField('Publish rate (Hz)', _draft.imuRateHz,
               (v) => _draft.imuRateHz = v),
@@ -211,6 +232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     'Language',
     'Connections',
     'Camera',
+    'Odometry',
     'IMU',
     'Sensor preview',
     'Voice',
@@ -321,6 +343,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _draft.sendResults = v!;
                     case 'video':
                       _draft.sendVideo = v!;
+                    case 'odom':
+                      _draft.sendOdom = v!;
+                    case 'wheel_vel':
+                      _draft.sendWheelVel = v!;
                   }
                 });
                 state.setSendOutside(what, v!);

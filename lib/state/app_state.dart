@@ -161,6 +161,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }));
 
+    _applyOdom();
     await hub.start();
     connections.applySettings(settings);
     await _startConfigServer();
@@ -418,9 +419,23 @@ class AppState extends ChangeNotifier {
   void _applyWithheld() => hub.extWithheld = {
         if (!settings.sendText) '/speech/recognized',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
+        if (!settings.sendOdom) '/odom',
+        if (!settings.sendWheelVel) '/wheel_vel',
       };
 
-  /// What is sent outside: 'text', 'audio', 'results' or 'video'.
+  /// Whether the server works out the odometry (`/odom`) from `/wheel_vel`.
+  void _applyOdom() => hub.odomEnabled = settings.odomEnabled;
+
+  Future<void> setOdomEnabled(bool on) async {
+    if (on == settings.odomEnabled) return;
+    settings.odomEnabled = on;
+    await _saveSettings();
+    _applyOdom();
+    _addLog(on ? '🧭 Odometry on' : '🧭 Odometry off');
+    notifyListeners();
+  }
+
+  /// What is sent outside: 'text', 'audio', 'results', 'video', 'odom' or 'wheel_vel'.
   Future<void> setSendOutside(String what, bool on) async {
     switch (what) {
       // one or the other: recognising and recording cannot share the mic
@@ -434,6 +449,10 @@ class AppState extends ChangeNotifier {
         settings.sendResults = on;
       case 'video':
         settings.sendVideo = on;
+      case 'odom':
+        settings.sendOdom = on;
+      case 'wheel_vel':
+        settings.sendWheelVel = on;
       default:
         return;
     }
@@ -587,6 +606,7 @@ class AppState extends ChangeNotifier {
     );
     _applySpeechRoute();
     _applyCameraRoute();
+    _applyOdom();
     await hub.start();
     if (reconnect) connections.applySettings(settings);
     _refreshChrome();
