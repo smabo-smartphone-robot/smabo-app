@@ -2,4 +2,4 @@
 # version: a smabo-web release tag without the "v"
 # sha256:  of smabo-web-<version>.zip (the release's .sha256 file)
 version=0.3.0
-sha256=
+sha256=448c56f7ceb5969bd3a6fdec3b279817514a9d38eaadc3e2edf0b6b3833bde9c
