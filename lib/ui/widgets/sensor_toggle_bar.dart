@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../state/app_state.dart';
+import '../../core/i18n/i18n.dart';
 
 /// Bottom overlay with one toggle chip per sensor stream (camera, IMU, GPS).
 ///
@@ -20,28 +21,28 @@ class SensorToggleBar extends StatelessWidget {
         children: [
           _SensorChip(
             icon: Icons.mic,
-            label: 'Voice',
+            label: tr('Voice'),
             on: state.voiceEnabled,
             onTap: () => state.toggleVoice(!state.voiceEnabled),
           ),
           const SizedBox(width: 8),
           _SensorChip(
             icon: Icons.videocam,
-            label: 'Camera',
+            label: tr('Camera'),
             on: state.webrtc.isActive,
             onTap: () => state.toggleCamera(!state.webrtc.isActive),
           ),
           const SizedBox(width: 8),
           _SensorChip(
             icon: Icons.threed_rotation,
-            label: 'IMU',
+            label: tr('IMU'),
             on: state.sensors.imuOn,
             onTap: () => state.toggleImu(!state.sensors.imuOn),
           ),
           const SizedBox(width: 8),
           _SensorChip(
             icon: Icons.gps_fixed,
-            label: 'GPS',
+            label: tr('GPS'),
             on: state.sensors.gpsOn,
             onTap: () => state.toggleGps(!state.sensors.gpsOn),
           ),

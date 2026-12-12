@@ -1,0 +1,16 @@
+name: smabo_hub
+description: >-
+  The smabo hub: the rosbridge-compatible WebSocket server that smabo-web,
+  smabo-esp32 and smabo-app (as an extension) connect to. Runs inside
+  smabo-app on the phone, or on a PC with `dart run smabo_hub`.
+version: 0.3.0
+publish_to: none
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  archive: ^4.0.0
+
+dev_dependencies:
+  test: ^1.25.0

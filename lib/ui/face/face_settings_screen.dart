@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../core/models/face_config.dart';
 import '../../state/app_state.dart';
 import 'eye_painter.dart';
+import '../../core/i18n/i18n.dart';
 
 part 'face_preview.dart';
 part 'size_field.dart';
@@ -74,7 +75,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Face settings')),
+      appBar: AppBar(title: Text(tr('Face settings'))),
       body: SafeArea(
         child: Row(
           children: [
@@ -102,7 +103,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
       ..._expressionManager(),
       const Divider(color: Colors.white24),
       Text(
-        'Editing: "${_state.expressionById(_editingId).name}"',
+        tr('Editing: "{name}"', {'name': _state.expressionById(_editingId).name}),
         style: const TextStyle(color: Colors.cyanAccent, fontSize: 13),
       ),
       const SizedBox(height: 8),
@@ -111,7 +112,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
       SwitchListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        title: const Text('Blink'),
+        title: Text(tr('Blink')),
         value: _d.blinkEnabled,
         onChanged: (v) {
           setState(() => _d.blinkEnabled = v);
@@ -123,7 +124,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
       SwitchListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        title: const Text('Separate eyes (wink, different colors, etc.)'),
+        title: Text(tr('Separate eyes (wink, different colors, etc.)')),
         value: _d.perEye,
         onChanged: (v) {
           setState(() {
@@ -153,12 +154,12 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
     return [
       Row(
         children: [
-          const Expanded(
-            child: Text('Expressions', style: TextStyle(color: Colors.white)),
+          Expanded(
+            child: Text(tr('Expressions'), style: const TextStyle(color: Colors.white)),
           ),
           TextButton.icon(
             icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add'),
+            label: Text(tr('Add')),
             onPressed: () async {
               final id = await _state.addExpression();
               _state.setActiveExpression(id);
@@ -169,7 +170,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
             },
           ),
           IconButton(
-            tooltip: 'Restore templates',
+            tooltip: tr('Restore templates'),
             icon: const Icon(Icons.restore, size: 20),
             onPressed: () => _state.restoreTemplates(),
           ),
@@ -195,7 +196,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
         children: [
           TextButton.icon(
             icon: const Icon(Icons.copy, size: 16),
-            label: const Text('Duplicate'),
+            label: Text(tr('Duplicate')),
             onPressed: () async {
               final id = await _state.duplicateExpression(_editingId);
               _state.setActiveExpression(id);
@@ -207,13 +208,13 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
           ),
           TextButton.icon(
             icon: const Icon(Icons.edit, size: 16),
-            label: const Text('Rename'),
+            label: Text(tr('Rename')),
             onPressed: _renameDialog,
           ),
           if (state.expressions.length > 1)
             TextButton.icon(
               icon: const Icon(Icons.delete, size: 16, color: Colors.redAccent),
-              label: const Text('Delete',
+              label: Text(tr('Delete'),
                   style: TextStyle(color: Colors.redAccent)),
               onPressed: () async {
                 await _state.deleteExpression(_editingId);
@@ -241,7 +242,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           scrollable: true,
-          title: const Text('Expression name'),
+          title: Text(tr('Expression name')),
           content: TextField(
             controller: ctrl,
             autofocus: true,
@@ -252,7 +253,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
+                child: Text(tr('Cancel'))),
             TextButton(
               onPressed: () async {
                 final err = await _state.renameExpression(_editingId, ctrl.text);
@@ -262,7 +263,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
                   setLocal(() => error = err);
                 }
               },
-              child: const Text('OK'),
+              child: Text(tr('OK')),
             ),
           ],
         ),
@@ -283,13 +284,13 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
         child: Row(
           children: [
             Expanded(
-              child: Text(label,
+              child: Text(tr(label),
                   style: const TextStyle(
                       color: Colors.white, fontWeight: FontWeight.bold)),
             ),
             TextButton.icon(
               icon: const Icon(Icons.restore, size: 16),
-              label: const Text('Reset'),
+              label: Text(tr('Reset')),
               onPressed: () {
                 setState(() => setEye(EyeAppearance(shape: e.shape)));
                 _commit();
@@ -302,24 +303,24 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
       _sectionHeader('entire'),
       Row(
         children: [
-          const SizedBox(
+          SizedBox(
             width: 56,
-            child: Text('Shape', style: TextStyle(color: Colors.white70)),
+            child: Text(tr('Shape'), style: const TextStyle(color: Colors.white70)),
           ),
           Expanded(
             child: DropdownButton<EyeShape>(
               isExpanded: true,
               value: e.shape,
               dropdownColor: const Color(0xFF222222),
-              items: const [
-                DropdownMenuItem(value: EyeShape.round, child: Text('Round')),
-                DropdownMenuItem(value: EyeShape.arc, child: Text('Arc (^)')),
+              items: [
+                DropdownMenuItem(value: EyeShape.round, child: Text(tr('Round'))),
+                DropdownMenuItem(value: EyeShape.arc, child: Text(tr('Arc (^)'))),
                 DropdownMenuItem(
-                    value: EyeShape.heart, child: Text('Heart')),
+                    value: EyeShape.heart, child: Text(tr('Heart'))),
                 DropdownMenuItem(
-                    value: EyeShape.swirl, child: Text('Swirl')),
+                    value: EyeShape.swirl, child: Text(tr('Swirl'))),
                 DropdownMenuItem(
-                    value: EyeShape.squeeze, child: Text('Squeeze (><)')),
+                    value: EyeShape.squeeze, child: Text(tr('Squeeze (><)'))),
               ],
               onChanged: (v) {
                 if (v == null) return;
@@ -368,7 +369,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: const Text('Show'),
+          title: Text(tr('Show')),
           value: e.highlightVisible,
           onChanged: (v) {
             setState(() => e.highlightVisible = v);
@@ -398,7 +399,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
   Widget _sectionHeader(String text) => Padding(
         padding: const EdgeInsets.only(top: 10, bottom: 2),
         child: Text(
-          text,
+          tr(text),
           style: const TextStyle(
               color: Colors.amber, fontSize: 13, fontWeight: FontWeight.bold),
         ),
@@ -418,7 +419,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
             children: [
               Expanded(
                 child:
-                    Text(label, style: const TextStyle(color: Colors.white70)),
+                    Text(tr(label), style: const TextStyle(color: Colors.white70)),
               ),
               GestureDetector(
                 onTap: () {
@@ -468,7 +469,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
             children: [
               for (var m = 0; m < 3; m++)
                 ChoiceChip(
-                  label: Text(['Wheel', 'RGB', 'HSV'][m]),
+                  label: Text([tr('Wheel'), 'RGB', 'HSV'][m]),
                   selected: _colorMode == m,
                   onSelected: (_) => setState(() => _colorMode = m),
                 ),
@@ -503,7 +504,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
   Widget _sizeRow(String label, double value, double min, double max,
       ValueChanged<double> setter) {
     return _SizeField(
-      label: label,
+      label: tr(label),
       value: value.clamp(min, max).toDouble(),
       min: min,
       max: max,

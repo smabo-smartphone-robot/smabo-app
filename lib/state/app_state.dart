@@ -11,11 +11,12 @@ import '../core/models/face_config.dart';
 import '../core/models/face_expression.dart';
 import '../core/models/face_schema.dart';
 import '../core/models/phone_config.dart';
-import '../core/wire/brain_pairing.dart';
 import '../core/wire/ros_compat.dart';
 import '../core/wire/ws_client.dart';
 import '../services/config_server.dart';
+import '../services/hub_service.dart';
 import '../services/sensor_service.dart';
+import '../services/vision_service.dart';
 import '../services/webrtc_service.dart';
 import '../services/speech_service.dart';
 import '../services/tts_service.dart';
@@ -24,32 +25,42 @@ import '../ui/face/face_render.dart';
 part 'app_state_config.dart';
 part 'app_state_expressions.dart';
 
-/// Central application state: wires the brain connection, services and UI.
+/// Central application state: wires the server connection, services and UI.
 ///
 /// Routing summary:
-///   - Eye-follow target, speech and sensors → [connections.brain].
+///   - Eye-follow target, speech and sensors → [connections.server].
 class AppState extends ChangeNotifier {
   AppState() {
     connections = ConnectionManager();
-    sensors = SensorService(_publishToBrain);
-    webrtc = WebRtcService(_publishToBrain);
+    hub = HubService(log: _addLog, onChange: _notify);
+    sensors = SensorService(_publishToServer);
+    webrtc = WebRtcService(_publishToServer);
+    vision = VisionService(
+      publish: _publishToServer,
+      captureFrame: webrtc.captureFrame,
+      onLookAt: _applyLookAt,
+      onSay: _say,
+      log: _addLog,
+    );
     speech = SpeechService();
     tts = TtsService();
     configServer = ConfigServer(
       read: phoneConfig,
       write: applyPhoneConfig,
       face: _FaceRest(this),
-      locked: () => pairing.locked,
-      relayAllowed: (key) => pairing.relayAllowed(key),
     );
   }
 
-  /// Pairing with smabo-brain (token, relay-key hash); see brain_pairing.dart.
-  BrainPairing pairing = BrainPairing();
 
   late final ConnectionManager connections;
+
+  /// The hub on this phone (ESP32 and browsers connect here); see hub_service.dart.
+  late final HubService hub;
   late final SensorService sensors;
   late final WebRtcService webrtc;
+
+  /// The app's own image processing (face / colour / ArUco / QR + tracking).
+  late final VisionService vision;
   late final SpeechService speech;
   late final TtsService tts;
 
@@ -110,7 +121,6 @@ class AppState extends ChangeNotifier {
 
   List<FaceExpression> get expressions => settings.expressions;
   int get activeExpressionId => settings.activeExpressionId;
-  int? get editingExpressionId => _editingExpressionId;
   FaceExpression expressionById(int id) => settings.expressionById(id);
 
   final List<String> _log = [];
@@ -119,22 +129,20 @@ class AppState extends ChangeNotifier {
   // Transient connect/disconnect notifications for the UI to display.
   final _connEventController = StreamController<String>.broadcast();
   Stream<String> get connectionEvents => _connEventController.stream;
-  WsStatus _prevBrainStatus = WsStatus.disconnected;
-  String _shownRefusal = ''; // said once per reason, not on every retry
+  WsStatus _prevServerStatus = WsStatus.disconnected;
 
   final List<StreamSubscription> _subs = [];
 
   // ------------------------------------------------------------------ init
   Future<void> init() async {
     settings = await AppSettings.load();
-    pairing = await BrainPairing.load();
-    connections.brain.authenticator = pairing;
     await tts.init(settings.ttsLanguage);
+    await vision.load();
 
-    // Brain inbound: look_at (eye follow), speech/say (TTS), expression.
-    _subs.add(connections.brain.messages.listen(_onBrainMessage));
-    _subs.add(connections.brain.statusStream.listen(_onConnStatus));
-    _subs.add(connections.brain.notices.listen(_addLog));
+    // Server inbound: look_at (eye follow), speech/say (TTS), expression.
+    _subs.add(connections.server.messages.listen(_onServerMessage));
+    _subs.add(connections.server.statusStream.listen(_onConnStatus));
+    _subs.add(connections.server.notices.listen(_addLog));
 
     // Speech pipeline.
     _subs.add(speech.stateStream.listen((s) {
@@ -146,12 +154,14 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }));
     _subs.add(speech.onAudio.listen(_onSpeechAudio));
+    _subs.add(speech.onRecognized.listen(_onSpeechRecognized));
     _subs.add(speech.debug.listen((m) => _addLog('🗣 $m')));
     _subs.add(speech.onWake.listen((_) {
       _wakeCount++;
       notifyListeners();
     }));
 
+    await hub.start();
     connections.applySettings(settings);
     await _startConfigServer();
     await _initVoice();
@@ -277,52 +287,49 @@ class AppState extends ChangeNotifier {
     if (settings.imuEnabled) sensors.startImu(rateHz: settings.imuRateHz);
     if (settings.gpsEnabled) sensors.startGps();
     if (settings.cameraEnabled) {
-      webrtc.start(settings);
+      webrtc.start(settings).then((_) => vision.setCameraOn(webrtc.isActive));
     }
   }
 
   // --------------------------------------------------------------- routing
-  /// Publish with the `/app` source prefix; the brain strips it and delivers
+  /// Publish with the `/app` source prefix; the server strips it and delivers
   /// the canonical topic name.
-  void _publishToBrain(String topic, Map<String, dynamic> msg) {
-    connections.brain.publish('${RosProtocol.sourcePrefix}$topic', msg);
+  void _publishToServer(String topic, Map<String, dynamic> msg) {
+    connections.server.publish('${RosProtocol.sourcePrefix}$topic', msg);
   }
 
   /// On every (re)connect: advertise what we publish, subscribe to what we read
-  /// (the same handshake for smabo-brain and smabo-brain-ros).
-  void _brainHandshake() {
-    final brain = connections.brain;
+  /// (the server's rosbridge handshake).
+  void _serverHandshake() {
+    final server = connections.server;
     RosProtocol.publish.forEach(
-        (topic, type) => brain.advertise('${RosProtocol.sourcePrefix}$topic', type));
-    RosProtocol.subscribe.forEach(brain.subscribe);
-    _publishToBrain(RosTopics.hello, RosProtocol.helloMsg());
+        (topic, type) => server.advertise('${RosProtocol.sourcePrefix}$topic', type));
+    RosProtocol.subscribe.forEach(server.subscribe);
+    _publishToServer(RosTopics.hello, RosProtocol.helloMsg());
+    vision.announceConfig();
   }
 
-  /// Set when the brain speaks another protocol number (shown in the status bar).
+  /// Set when the server speaks another protocol number (shown in the status bar).
   String? _protocolWarning;
   String? get protocolWarning => _protocolWarning;
 
-  void _onBrainMessage(WireMessage m) {
+  void _onServerMessage(WireMessage m) {
     switch (m.topic) {
       case RosTopics.lookAt:
-        final g = RosMessages.parseLookAt(m.msg);
-        if (g != null && _eyeMode == EyeMode.follow) {
-          _gazeTarget = g;
-          notifyListeners();
-        }
+        _applyLookAt(m.msg);
         break;
       case RosTopics.speechSay:
         final text = RosMessages.parseString(m.msg);
-        if (text != null && text.trim().isNotEmpty) {
-          // Drop a string identical to the previous one when enabled (e.g. a
-          // vision source repeating the same AR/QR text every frame).
-          if (settings.ignoreRepeatedSpeech && text == _lastSpokenText) {
-            break;
-          }
-          _lastSpokenText = text;
-          if (settings.ttsEnabled) tts.speak(text);
-          if (settings.speechBubbleEnabled) _showBubble(text);
-        }
+        if (text != null) _say(text);
+        break;
+      case '/vision/config':
+        vision.handleConfig(m.msg);
+        break;
+      case '/config':
+        vision.handleEsp32Config(m.msg);
+        break;
+      case '/joint_states':
+        vision.handleJointStates(m.msg);
         break;
       case RosTopics.faceExpression:
         final name = RosMessages.parseString(m.msg);
@@ -337,8 +344,18 @@ class AppState extends ChangeNotifier {
       case '/webrtc/answer':
         webrtc.handleAnswer(m.msg);
         break;
-      case RosTopics.brainInfo:
-        final warning = RosProtocol.brainInfoWarning(m.msg);
+      case '/webrtc/preview':
+        webrtc.handlePreview(m.msg);
+        break;
+      case '/webrtc/web_answer':
+        webrtc.handleWebAnswer(m.msg);
+        break;
+      case '/webrtc/web_ice':
+        webrtc.handleWebIce(m.msg);
+        break;
+      case RosTopics.serverInfo:
+        _setExtensionConnected(RosProtocol.serverInfoExtension(m.msg));
+        final warning = RosProtocol.serverInfoWarning(m.msg);
         if (warning != _protocolWarning) {
           _protocolWarning = warning;
           if (warning != null) _addLog('⚠️ $warning');
@@ -350,15 +367,96 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// A recorded utterance (base64 WAV) is ready — send it to smabo-brain, which
-  /// runs the STT and publishes the text on `/speech/recognized`.
+  /// `/look_at` (from an extension, or the app's own vision): move the gaze.
+  void _applyLookAt(Map<String, dynamic> msg) {
+    final g = RosMessages.parseLookAt(msg);
+    if (g != null && _eyeMode == EyeMode.follow) {
+      _gazeTarget = g;
+      notifyListeners();
+    }
+  }
+
+  /// `/speech/say` (or vision's `speak`): TTS and the speech bubble.
+  void _say(String text) {
+    if (text.trim().isEmpty) return;
+    // Drop a string identical to the previous one when enabled (e.g. a
+    // vision source repeating the same AR/QR text every frame).
+    if (settings.ignoreRepeatedSpeech && text == _lastSpokenText) return;
+    _lastSpokenText = text;
+    if (settings.ttsEnabled) tts.speak(text);
+    if (settings.speechBubbleEnabled) _showBubble(text);
+  }
+
+  /// Whether a program outside the phone (an extension, e.g. smabo-ros) is
+  /// connected (from `/server/info`).
+  bool _extConnected = false;
+  bool get extensionConnected => _extConnected;
+
+  void _setExtensionConnected(bool on) {
+    if (on == _extConnected) return;
+    _extConnected = on;
+    _addLog(on ? '🧩 Extension connected' : '🧩 Extension disconnected');
+    _applyCameraRoute();
+    _applySpeechRoute();
+    notifyListeners();
+  }
+
+  /// Speech is recognised here, or recorded instead when the audio goes
+  /// outside (the mic serves one at a time). The text goes outside unless
+  /// withheld at the hub.
+  void _applySpeechRoute() {
+    speech.recordAudio = settings.sendAudio && _extConnected;
+    _applyWithheld();
+  }
+
+  /// The video goes outside only when chosen (and something is there).
+  void _applyCameraRoute() {
+    webrtc.setExtensionConnected(settings.sendVideo && _extConnected);
+    _applyWithheld();
+  }
+
+  void _applyWithheld() => hub.extWithheld = {
+        if (!settings.sendText) '/speech/recognized',
+        if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
+      };
+
+  /// What is sent outside: 'text', 'audio', 'results' or 'video'.
+  Future<void> setSendOutside(String what, bool on) async {
+    switch (what) {
+      // one or the other: recognising and recording cannot share the mic
+      case 'text':
+        settings.sendText = on;
+        if (on) settings.sendAudio = false;
+      case 'audio':
+        settings.sendAudio = on;
+        if (on) settings.sendText = false;
+      case 'results':
+        settings.sendResults = on;
+      case 'video':
+        settings.sendVideo = on;
+      default:
+        return;
+    }
+    await _saveSettings();
+    _applySpeechRoute();
+    _applyCameraRoute();
+    notifyListeners();
+  }
+
+  /// The phone recognised an utterance after the wake word.
+  void _onSpeechRecognized(String text) {
+    _publishToServer('/speech/recognized', {'data': text});
+  }
+
+  /// A recorded utterance (base64 WAV) for the extension's STT
+  /// (only with [AppSettings.sendAudio] while one is connected).
   ///
   /// Shape is audio_common_msgs/AudioData ({ data: uint8[] }); over rosbridge a
   /// uint8[] is a base64 string. The WAV header is self-describing (format /
   /// sample rate / channels), so no extra fields are needed.
   void _onSpeechAudio(String base64Wav) {
-    _addLog('🎤 Sending recorded audio to brain (${base64Wav.length} B)');
-    _publishToBrain(RosTopics.speechAudio, {'data': base64Wav});
+    _addLog('🎤 Sending recorded audio to the extension (${base64Wav.length} B)');
+    _publishToServer(RosTopics.speechAudio, {'data': base64Wav});
   }
 
   /// Manually start command capture (skips the wake word) — wired to a tap on
@@ -443,6 +541,7 @@ class AppState extends ChangeNotifier {
     final wasActive = webrtc.isActive;
     await webrtc.stop();
     if (wasActive) await webrtc.start(settings);
+    vision.setCameraOn(webrtc.isActive);
     notifyListeners();
   }
 
@@ -454,6 +553,7 @@ class AppState extends ChangeNotifier {
       await webrtc.stop();
       settings.cameraEnabled = false;
     }
+    vision.setCameraOn(webrtc.isActive);
     _saveSettings();
     notifyListeners();
   }
@@ -477,7 +577,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> updateSettings(AppSettings newSettings) async {
-    final reconnect = newSettings.brainUrl != settings.brainUrl;
+    final reconnect = newSettings.serverUrl != settings.serverUrl;
     settings = newSettings;
     await _saveSettings();
     await tts.setLanguage(settings.ttsLanguage);
@@ -485,6 +585,9 @@ class AppState extends ChangeNotifier {
       wakeWord: settings.wakeWord,
       localeId: settings.sttLocaleId,
     );
+    _applySpeechRoute();
+    _applyCameraRoute();
+    await hub.start();
     if (reconnect) connections.applySettings(settings);
     _refreshChrome();
     notifyListeners();
@@ -492,41 +595,29 @@ class AppState extends ChangeNotifier {
 
   // ------------------------------------------------- connection events
   void _onConnStatus(WsStatus s) {
-    if (s != _prevBrainStatus) {
+    if (s != _prevServerStatus) {
       if (s == WsStatus.connected) {
-        _shownRefusal = '';
-        const msg = 'Brain connected';
-        _addLog('🔌 $msg');
-        if (!_connEventController.isClosed) _connEventController.add(msg);
-        _brainHandshake();
+        // The app's own link to the hub on this phone (over 127.0.0.1):
+        // internal, so nothing is shown. The status bar shows who is
+        // connected to the hub instead.
+        _serverHandshake();
         _announceConfig();
-        // Brain restarted/(re)connected: re-send the WebRTC offer so the brain
-        // re-establishes the camera peer while the camera is already running.
-        if (webrtc.isActive) webrtc.recreateOffer();
-      } else if (s == WsStatus.error &&
-          pairing.refused.isNotEmpty &&
-          pairing.refused != _shownRefusal) {
-        _shownRefusal = pairing.refused;
-        final msg = pairing.paired
-            ? 'Brain refused this phone (${pairing.refused})'
-            : 'Brain needs pairing: enter an invite code in Settings';
-        _addLog('🔒 $msg');
-        if (!_connEventController.isClosed) _connEventController.add(msg);
-      } else if (_prevBrainStatus == WsStatus.connected &&
+        // Reconnected: the extension's camera peer is offered again once
+        // /server/info says an extension is there.
+      } else if (_prevServerStatus == WsStatus.connected &&
           (s == WsStatus.error || s == WsStatus.disconnected)) {
         _configUrl = null; // the network may change before the next connect
-        const msg = 'Brain disconnected';
-        _addLog('🔌 $msg');
-        if (!_connEventController.isClosed) _connEventController.add(msg);
+        _setExtensionConnected(false);
       }
     }
-    _prevBrainStatus = s;
+    _prevServerStatus = s;
     notifyListeners();
   }
 
   // ------------------------------------------------------------------- log
   void _addLog(String line) {
     _log.insert(0, '${DateTime.now().toIso8601String().substring(11, 19)}  $line');
+    if (kDebugMode) debugPrint('smabo: $line'); // adb logcat -s flutter
     if (_log.length > 100) _log.removeLast();
     notifyListeners();
   }
@@ -542,8 +633,10 @@ class AppState extends ChangeNotifier {
     }
     speech.dispose();
     sensors.dispose();
+    vision.dispose();
     webrtc.dispose();
     connections.dispose();
+    hub.stop();
     _connEventController.close();
     super.dispose();
   }

@@ -9,11 +9,12 @@ import '../../services/speech_service.dart';
 import '../../state/app_state.dart';
 import 'eye_painter.dart';
 import 'face_settings_screen.dart';
+import '../../core/i18n/i18n.dart';
 
 /// The face mode: two eyes filling the screen.
 ///
 /// Random mode wanders the pupils on independent timers; follow mode tracks
-/// the `/look_at` gaze target received from the brain device. Both modes blink
+/// the `/look_at` gaze target received from the server. Both modes blink
 /// periodically. The current gaze is smoothly tweened toward the target so
 /// movement looks natural.
 class FaceScreen extends StatefulWidget {
@@ -180,7 +181,7 @@ class _FaceScreenState extends State<FaceScreen> {
                 right: 8,
                 child: TextButton.icon(
                   icon: const Icon(Icons.face_retouching_natural, size: 18),
-                  label: const Text('Face settings'),
+                  label: Text(tr('Face settings')),
                   onPressed: () {
                     state.pokeChrome();
                     Navigator.of(context).push(
@@ -240,8 +241,8 @@ class _FaceScreenState extends State<FaceScreen> {
                             const SizedBox(width: 6),
                             Text(
                               state.eyeMode == EyeMode.random
-                                  ? 'Random'
-                                  : 'Follow',
+                                  ? tr('Random')
+                                  : tr('Follow'),
                               style: const TextStyle(color: Colors.white70),
                             ),
                           ],
@@ -254,7 +255,7 @@ class _FaceScreenState extends State<FaceScreen> {
                       children: [
                         _FeatureChip(
                           icon: Icons.chat_bubble_outline,
-                          label: 'Bubble',
+                          label: tr('Bubble'),
                           active: state.speechBubbleEnabled,
                           onTap: () {
                             state.pokeChrome();
@@ -264,7 +265,7 @@ class _FaceScreenState extends State<FaceScreen> {
                         const SizedBox(width: 8),
                         _FeatureChip(
                           icon: Icons.volume_up_outlined,
-                          label: 'Speak',
+                          label: tr('Speak'),
                           active: state.ttsEnabled,
                           onTap: () {
                             state.pokeChrome();
@@ -278,8 +279,8 @@ class _FaceScreenState extends State<FaceScreen> {
               ),
             ),
 
-            // Voice feedback: prompt the wake word, or show that we're recording
-            // the utterance (the STT itself runs on smabo-brain).
+            // Voice feedback: prompt the wake word, or show that we're listening
+            // to the utterance (recognised on the phone, or recorded to send outside).
             if (listening && state.chromeVisible)
               Positioned(
                 bottom: 84,
@@ -289,9 +290,9 @@ class _FaceScreenState extends State<FaceScreen> {
                   child: Text(
                     state.voiceState == VoiceState.recognizing
                         ? (state.lastPartial.isEmpty
-                            ? '🎤 録音中…'
+                            ? tr('🎤 Listening…')
                             : state.lastPartial)
-                        : 'Say "${state.settings.wakeWord}"',
+                        : tr('Say "{word}"', {'word': state.settings.wakeWord}),
                     style: const TextStyle(
                         color: Colors.cyanAccent, fontSize: 16),
                   ),

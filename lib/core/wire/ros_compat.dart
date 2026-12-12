@@ -15,35 +15,36 @@ import 'protocol.g.dart';
 // endpoint, the data interoperates unchanged. Nothing here imports a ROS
 // library — it is plain JSON shaping.
 
-/// Topic names exchanged with the brain device.
+/// Topic names exchanged with the server.
 ///
 /// This app is a sensor + face peripheral: it publishes its phone sensors and
 /// renders the face. All robot driving / arm control lives in smabo-web, not
 /// here.
 ///
 ///   - [lookAt] is received (eye-follow target, geometry_msgs/PoseStamped shape).
-///   - [speechAudio] is published (recorded utterance for smabo-brain to
-///     transcribe; the text comes back on [speechRecognized], shown in smabo-web).
+///   - [speechRecognized] is published (the text recognised on the phone), or
+///     [speechAudio] (the recorded utterance, when the audio is chosen to be
+///     sent outside, for speech recognition there).
 ///   - [speechSay] is received (text to read aloud, std_msgs/String shape).
 ///   - [faceExpression] is received (expression name, std_msgs/String shape).
 ///   - [imu] / [gps] are published (sensors). The camera is streamed over
 ///     WebRTC (see services/webrtc_service.dart), not as a ROS topic here.
 class RosTopics {
-  // --- brain: face / voice ---
+  // --- server: face / voice ---
   static const lookAt = '/look_at';
   static const speechRecognized = '/speech/recognized';
   static const speechSay = '/speech/say';
 
-  /// Recorded utterance sent to smabo-brain (audio_common_msgs/AudioData:
-  /// `{data: <base64 WAV>}`), which runs STT and publishes the text on
-  /// [speechRecognized].
+  /// Recorded utterance sent outside (audio_common_msgs/AudioData:
+  /// `{data: <base64 WAV>}`); a program outside the phone may recognise it
+  /// and publish the text on [speechRecognized].
   static const speechAudio = '/speech/audio';
 
   /// The facial expression to show, by name (ignoring case), received from
-  /// the brain device (std_msgs/String shape: `{data: "Angry"}`).
+  /// the server (std_msgs/String shape: `{data: "Angry"}`).
   static const faceExpression = '/expression';
 
-  // --- brain: sensors ---
+  // --- server: sensors ---
   static const imu = '/imu/data';
   static const gps = '/gps/fix';
 
@@ -58,22 +59,22 @@ class RosTopics {
   /// Sent once per connect: `{"protocol", "client", "version"}` (std_msgs/String).
   static const hello = '/hello';
 
-  /// The brain's `{"protocol", "brain", "version"}` (std_msgs/String).
-  static const brainInfo = '/brain/info';
+  /// The server's `{"protocol", "server", "version"}` (std_msgs/String).
+  static const serverInfo = '/server/info';
 }
 
-/// What the app exchanges with the brain, and how it introduces itself.
+/// What the app exchanges with the server, and how it introduces itself.
 ///
-/// smabo-brain and smabo-brain-ros both serve `ws://<brain>:9090/` and take
-/// the same rosbridge handshake: on connect the app advertises what it
+/// The server (smabo_hub, inside this app) serves `ws://<server>:9090/` with
+/// a rosbridge handshake: on connect the app advertises what it
 /// publishes and subscribes to what it reads, then publishes with the `/app`
-/// source prefix (the brain strips it). The tables are generated from
+/// source prefix (the server strips it). The tables are generated from
 /// smabo-protocol (protocol.g.dart).
 class RosProtocol {
   static const sourcePrefix = ProtocolTables.sourcePrefix;
 
-  /// smabo-brain's protocol number for these tables; sent on [RosTopics.hello]
-  /// and compared with the brain's [RosTopics.brainInfo].
+  /// smabo-app's protocol number for these tables; sent on [RosTopics.hello]
+  /// and compared with the server's [RosTopics.serverInfo].
   static const version = ProtocolTables.version;
 
   /// Canonical topics the app publishes (sent as `/app<topic>`), with types.
@@ -88,8 +89,19 @@ class RosProtocol {
             {'protocol': version, 'client': 'smabo-app', 'version': appVersion}),
       };
 
-  /// A warning when `/brain/info` names another protocol number, else null.
-  static String? brainInfoWarning(Map<String, dynamic> msg) {
+  /// A warning when `/server/info` names another protocol number, else null.
+  /// Whether a program outside the phone (an extension) is connected:
+  /// `/server/info` `ext`.
+  static bool serverInfoExtension(Map<String, dynamic> msg) {
+    try {
+      final info = jsonDecode(msg['data'] as String);
+      return info is Map && info['ext'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String? serverInfoWarning(Map<String, dynamic> msg) {
     final raw = msg['data'];
     if (raw is! String) return null;
     Object? info;
@@ -101,7 +113,7 @@ class RosProtocol {
     if (info is! Map || info['protocol'] is! int) return null;
     final protocol = info['protocol'] as int;
     if (protocol == version) return null;
-    return '${info['brain'] ?? 'brain'} ${info['version'] ?? '?'} speaks protocol '
+    return '${info['server'] ?? 'server'} ${info['version'] ?? '?'} speaks protocol '
         '$protocol; smabo-app $appVersion speaks $version. Update the older one.';
   }
 }
@@ -123,7 +135,7 @@ Map<String, dynamic> rosHeader(String frameId, {DateTime? stamp}) {
   return {'stamp': rosTime(stamp ?? DateTime.now()), 'frame_id': frameId};
 }
 
-/// Builders and parsers for the ROS message bodies exchanged with the brain.
+/// Builders and parsers for the ROS message bodies exchanged with the server.
 ///
 /// Every method maps directly onto standard ROS message definitions, so the
 /// output is interoperable with `rosbridge_suite`.

@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/wire/ws_client.dart';
 import '../../services/speech_service.dart';
 import '../../state/app_state.dart';
+import '../../core/i18n/i18n.dart';
 
-/// Slim top overlay: brain connection dot and a voice indicator.
+/// Slim top overlay: the hub (on this phone: who is connected to it; on a PC:
+/// the link to it) and a voice indicator.
 class StatusBar extends StatelessWidget {
   const StatusBar({super.key});
 
@@ -16,16 +17,16 @@ class StatusBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         children: [
-          _Dot(label: 'Brain', status: state.connections.brain.status),
+          _HubBadge(state: state),
           if (state.protocolWarning != null) ...[
             const SizedBox(width: 8),
             Tooltip(
               message: state.protocolWarning!,
-              child: const Row(children: [
-                Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 16),
-                SizedBox(width: 2),
-                Text('Protocol mismatch',
-                    style: TextStyle(color: Colors.amber, fontSize: 12)),
+              child: Row(children: [
+                const Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 16),
+                const SizedBox(width: 2),
+                Text(tr('Protocol mismatch'),
+                    style: const TextStyle(color: Colors.amber, fontSize: 12)),
               ]),
             ),
           ],
@@ -37,32 +38,50 @@ class StatusBar extends StatelessWidget {
   }
 }
 
-class _Dot extends StatelessWidget {
-  const _Dot({required this.label, required this.status});
-  final String label;
-  final WsStatus status;
-
-  Color get _color {
-    switch (status) {
-      case WsStatus.connected:
-        return Colors.greenAccent;
-      case WsStatus.connecting:
-        return Colors.amber;
-      case WsStatus.error:
-        return Colors.redAccent;
-      case WsStatus.disconnected:
-        return Colors.white24;
-    }
-  }
+/// The devices connected to the hub on this phone: the ESP32 always,
+/// a program outside the phone only while one is connected. If the hub could not start, says so.
+class _HubBadge extends StatelessWidget {
+  const _HubBadge({required this.state});
+  final AppState state;
 
   @override
   Widget build(BuildContext context) {
+    final hub = state.hub;
+    if (!hub.running) {
+      return _Lamp(on: false, error: true, label: tr('Not accepting connections'));
+    }
+    final esp32 = hub.count('esp32') > 0;
+    return Row(
+      children: [
+        _Lamp(on: esp32, label: esp32 ? tr('ESP32 connected') : tr('ESP32 not connected')),
+        if (hub.count('ext') > 0) ...[
+          const SizedBox(width: 12),
+          _Lamp(on: true, label: tr('External program connected')),
+        ],
+      ],
+    );
+  }
+}
+
+class _Lamp extends StatelessWidget {
+  const _Lamp({required this.on, required this.label, this.error = false});
+  final bool on;
+  final bool error;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = error
+        ? Colors.redAccent
+        : on
+            ? Colors.greenAccent
+            : Colors.white24;
     return Row(
       children: [
         Container(
           width: 10,
           height: 10,
-          decoration: BoxDecoration(color: _color, shape: BoxShape.circle),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 4),
         Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12)),

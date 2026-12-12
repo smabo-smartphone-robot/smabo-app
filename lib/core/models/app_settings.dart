@@ -8,8 +8,11 @@ import 'face_expression.dart';
 /// Persistent application settings.
 class AppSettings {
   AppSettings({
-    this.brainHost = 'smabo-brain.local',
-    this.brainPort = 9090,
+    this.sendText = true,
+    this.sendAudio = false,
+    this.sendResults = true,
+    this.sendVideo = false,
+    this.language = 'auto',
     this.cameraFront = true,
     this.imuRateHz = 100,
     this.gpsEnabled = false,
@@ -28,8 +31,24 @@ class AppSettings {
     List<FaceExpression>? expressions,
   }) : expressions = expressions ?? FaceExpression.templates();
 
-  String brainHost;
-  int brainPort;
+  /// What is sent outside the phone (to a program connected as an extension,
+  /// e.g. on a PC), any combination:
+  /// the text recognised here (`/speech/recognized`),
+  bool sendText;
+
+  /// the recorded utterance (`/speech/audio`, for speech recognition there;
+  /// not with [sendText]: the utterance is then recorded, not recognised),
+  bool sendAudio;
+
+  /// this phone's image processing results (`/vision/detections`, `/vision/markers`),
+  bool sendResults;
+
+  /// and the camera video (WebRTC).
+  bool sendVideo;
+
+  /// UI language: 'auto' (follow the phone), 'en' or 'ja' (see I18n).
+  String language;
+
 
   bool cameraFront; // true = front (selfie) camera, false = back
   int imuRateHz;
@@ -88,11 +107,19 @@ class AppSettings {
     return null;
   }
 
-  String get brainUrl => 'ws://$brainHost:$brainPort';
+  /// The hub's WebSocket port on the phone (smabo-web is served there too).
+  /// `--dart-define=SMABO_HUB_PORT=9091` moves it (e.g. the iOS
+  /// simulator on a Mac whose :9090 is taken).
+  static const hubPort = int.fromEnvironment('SMABO_HUB_PORT', defaultValue: 9090);
+
+  String get serverUrl => 'ws://127.0.0.1:$hubPort';
 
   AppSettings copy() => AppSettings(
-        brainHost: brainHost,
-        brainPort: brainPort,
+        sendText: sendText,
+        sendAudio: sendAudio,
+        sendResults: sendResults,
+        sendVideo: sendVideo,
+        language: language,
         cameraFront: cameraFront,
         imuRateHz: imuRateHz,
         gpsEnabled: gpsEnabled,
@@ -119,8 +146,12 @@ class AppSettings {
     int i(String k, int d) => p.getInt('$_kPrefix$k') ?? d;
     bool b(String k, bool d) => p.getBool('$_kPrefix$k') ?? d;
     return AppSettings(
-      brainHost: s('brainHost', 'smabo-brain.local'),
-      brainPort: i('brainPort', 9090),
+      // speechToExtension / cameraToExtension: the earlier either-or settings
+      sendText: b('sendText', !b('speechToExtension', false)),
+      sendAudio: b('sendAudio', b('speechToExtension', false)),
+      sendResults: b('sendResults', true),
+      sendVideo: b('sendVideo', b('cameraToExtension', false)),
+      language: s('language', 'auto'),
       cameraFront: b('cameraFront', true),
       imuRateHz: i('imuRateHz', 100),
       gpsEnabled: b('gpsEnabled', false),
@@ -161,8 +192,11 @@ class AppSettings {
 
   Future<void> save() async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('${_kPrefix}brainHost', brainHost);
-    await p.setInt('${_kPrefix}brainPort', brainPort);
+    await p.setBool('${_kPrefix}sendText', sendText);
+    await p.setBool('${_kPrefix}sendAudio', sendAudio);
+    await p.setBool('${_kPrefix}sendResults', sendResults);
+    await p.setBool('${_kPrefix}sendVideo', sendVideo);
+    await p.setString('${_kPrefix}language', language);
     await p.setBool('${_kPrefix}cameraFront', cameraFront);
     await p.setInt('${_kPrefix}imuRateHz', imuRateHz);
     await p.setBool('${_kPrefix}gpsEnabled', gpsEnabled);

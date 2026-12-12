@@ -4,10 +4,11 @@ import 'package:provider/provider.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../state/app_state.dart';
-import 'brain_pairing_tile.dart';
+import 'hub_tile.dart';
 import 'sensor_preview.dart';
+import '../../core/i18n/i18n.dart';
 
-/// Settings: brain connection endpoint, sensor/voice options and face UI.
+/// Settings: server connection endpoint, sensor/voice options and face UI.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -18,8 +19,6 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late AppSettings _draft;
   late final AppState _appState;
-  late final TextEditingController _brainHost;
-  late final TextEditingController _brainPort;
   late final TextEditingController _wakeWord;
 
   static const _ttsLanguages = [
@@ -38,8 +37,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]);
     _appState = context.read<AppState>();
     _draft = _appState.settings.copy();
-    _brainHost = TextEditingController(text: _draft.brainHost);
-    _brainPort = TextEditingController(text: '${_draft.brainPort}');
     _wakeWord = TextEditingController(text: _draft.wakeWord);
   }
 
@@ -55,21 +52,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // for the wake word and the IMU rate number field.)
     _appState.setWakeWord(_wakeWord.text.trim());
     _appState.setImuRate(_draft.imuRateHz);
-    _brainHost.dispose();
-    _brainPort.dispose();
     _wakeWord.dispose();
     super.dispose();
   }
 
   Future<void> _saveAppSettings() async {
-    _draft
-      ..brainHost = _brainHost.text.trim()
-      ..brainPort = int.tryParse(_brainPort.text) ?? 9090
-      ..wakeWord = _wakeWord.text.trim();
+    _draft.wakeWord = _wakeWord.text.trim();
     await context.read<AppState>().updateSettings(_draft);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Settings saved')),
+        SnackBar(content: Text(tr('Settings saved'))),
       );
     }
   }
@@ -85,26 +77,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(tr('Settings'))),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
           _toc(),
+          _section('Language'),
+          _languageSelector(),
+
+          const SizedBox(height: 24),
           _section('Connections'),
-          _hostPort('brain (eye control, mic, imu, camera, gps)',
-              _brainHost, _brainPort),
-          ElevatedButton.icon(
-            icon: const Icon(Icons.save),
-            label: const Text('Save & reconnect'),
-            onPressed: _saveAppSettings,
-          ),
-          BrainPairingTile(state: state),
+          HubTile(state: state),
 
           const SizedBox(height: 24),
           _section('Camera'),
           _lensSelector(state),
+          _sendOutside(state, [
+            (tr('Image processing results (/vision/*)'), 'results', _draft.sendResults),
+            (tr('Video (WebRTC)'), 'video', _draft.sendVideo),
+          ]),
 
           const SizedBox(height: 24),
           _section('IMU'),
@@ -118,6 +111,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 24),
           _section('Voice'),
           _textField('Wake word', _wakeWord),
+          ElevatedButton.icon(
+            icon: const Icon(Icons.save),
+            label: Text(tr('Save')),
+            onPressed: _saveAppSettings,
+          ),
+          const SizedBox(height: 8),
+          _speechOutside(state),
           _langDropdown(
             'Speech (TTS) language',
             _ttsLanguages,
@@ -139,10 +139,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Read aloud received text (TTS)'),
-            subtitle: const Text(
+            title: Text(tr('Read aloud received text (TTS)')),
+            subtitle: Text(tr(
                 'Speak text received on /speech/say. Also toggleable from the '
-                'face screen.'),
+                'face screen.')),
             value: _draft.ttsEnabled,
             onChanged: (v) {
               setState(() => _draft.ttsEnabled = v);
@@ -152,10 +152,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Show received text as a speech bubble'),
-            subtitle: const Text(
+            title: Text(tr('Show received text as a speech bubble')),
+            subtitle: Text(tr(
                 'Display text received on /speech/say over the face. Also '
-                'toggleable from the face screen.'),
+                'toggleable from the face screen.')),
             value: _draft.speechBubbleEnabled,
             onChanged: (v) {
               setState(() => _draft.speechBubbleEnabled = v);
@@ -165,10 +165,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Ignore repeated text'),
-            subtitle: const Text(
+            title: Text(tr('Ignore repeated text')),
+            subtitle: Text(tr(
                 'Skip a /speech/say message identical to the previous one '
-                '(e.g. vision repeating the same AR/QR text every frame).'),
+                '(e.g. vision repeating the same AR/QR text every frame).')),
             value: _draft.ignoreRepeatedSpeech,
             onChanged: (v) {
               setState(() => _draft.ignoreRepeatedSpeech = v);
@@ -181,10 +181,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-hide overlay UI'),
-            subtitle: const Text(
+            title: Text(tr('Auto-hide overlay UI')),
+            subtitle: Text(tr(
                 'Hide the status / sensor / settings buttons after a delay. '
-                'Tap the screen to show them again.'),
+                'Double-tap the screen to show them again.')),
             value: _draft.faceAutoHide,
             onChanged: (v) {
               setState(() => _draft.faceAutoHide = v);
@@ -208,6 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- table of contents ----
   static const _sectionTitles = [
+    'Language',
     'Connections',
     'Camera',
     'IMU',
@@ -243,7 +244,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Contents',
+          Text(tr('Contents'),
               style: TextStyle(
                   color: Colors.white54, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
@@ -254,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               for (final t in _sectionTitles)
                 InkWell(
                   onTap: () => _jumpTo(t),
-                  child: Text(t,
+                  child: Text(tr(t),
                       style: const TextStyle(
                           color: Colors.cyanAccent,
                           decoration: TextDecoration.underline)),
@@ -266,43 +267,110 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// Auto / English / 日本語: applied at once (not with "Save").
+  Widget _languageSelector() {
+    const names = {'auto': 'Auto', 'en': 'English', 'ja': '日本語'};
+    return Wrap(spacing: 8, children: [
+      for (final v in I18n.settings)
+        ChoiceChip(
+          label: Text(v == 'auto' ? tr('Auto (phone language)') : names[v]!),
+          selected: _draft.language == v,
+          onSelected: (_) {
+            setState(() => _draft.language = v);
+            final s = context.read<AppState>().settings.copy()..language = v;
+            context.read<AppState>().updateSettings(s);
+          },
+        ),
+    ]);
+  }
+
   Widget _section(String t) => Padding(
         key: _sectionKeys[t],
         padding: const EdgeInsets.only(bottom: 8),
-        child: Text(t,
+        child: Text(tr(t),
             style: const TextStyle(
                 color: Colors.cyanAccent,
                 fontSize: 16,
                 fontWeight: FontWeight.bold)),
       );
 
-  Widget _hostPort(
-      String label, TextEditingController host, TextEditingController port) {
+  /// What is sent outside the phone: any combination of [items]
+  /// (label, what for AppState.setSendOutside, on).
+  Widget _sendOutside(AppState state, List<(String, String, bool)> items) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(color: Colors.white54)),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: host,
-                  decoration: const InputDecoration(hintText: 'Host / IP'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: port,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(hintText: 'Port'),
-                ),
-              ),
-            ],
+          Text(tr('Send outside'), style: const TextStyle(color: Colors.white54)),
+          for (final (label, what, on) in items)
+            CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(label),
+              value: on,
+              onChanged: (v) {
+                setState(() {
+                  switch (what) {
+                    case 'text':
+                      _draft.sendText = v!;
+                    case 'audio':
+                      _draft.sendAudio = v!;
+                    case 'results':
+                      _draft.sendResults = v!;
+                    case 'video':
+                      _draft.sendVideo = v!;
+                  }
+                });
+                state.setSendOutside(what, v!);
+              },
+            ),
+          Text(
+              tr('Sent only while a program outside the phone (such as one on a PC) is connected.') +
+                  (state.extensionConnected ? '' : tr(' (nothing outside is connected now)')),
+              style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+
+  /// Speech sent outside: the text, the audio, or nothing (one at a time:
+  /// recognising and recording cannot share the mic).
+  Widget _speechOutside(AppState state) {
+    final cur = _draft.sendAudio ? 'audio' : _draft.sendText ? 'text' : 'none';
+    void pick(String? v) {
+      if (v == null) return;
+      setState(() {
+        _draft.sendText = v == 'text';
+        _draft.sendAudio = v == 'audio';
+      });
+      state.setSendOutside('text', v == 'text');
+      state.setSendOutside('audio', v == 'audio');
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(tr('Send outside'), style: const TextStyle(color: Colors.white54)),
+          RadioGroup<String>(
+            groupValue: cur,
+            onChanged: pick,
+            child: Column(children: [
+              for (final (v, label) in [
+                ('text', tr('Text recognised on this phone (/speech/recognized)')),
+                ('audio', tr('Audio (/speech/audio), not recognised on this phone')),
+                ('none', tr('Nothing')),
+              ])
+                RadioListTile<String>(dense: true, contentPadding: EdgeInsets.zero, value: v, title: Text(label)),
+            ]),
           ),
+          Text(
+              tr('Sent only while a program outside the phone (such as one on a PC) is connected.') +
+                  (state.extensionConnected ? '' : tr(' (nothing outside is connected now)')),
+              style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );
@@ -312,7 +380,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.only(bottom: 12),
         child: TextField(
           controller: c,
-          decoration: InputDecoration(labelText: label),
+          decoration: InputDecoration(labelText: tr(label)),
         ),
       );
 
@@ -331,7 +399,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Row(
         children: [
           Expanded(
-            child: Text(label, style: const TextStyle(color: Colors.white54)),
+            child: Text(tr(label), style: const TextStyle(color: Colors.white54)),
           ),
           DropdownButton<String>(
             value: current,
@@ -360,16 +428,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
-          const Text('Lens: ', style: TextStyle(color: Colors.white54)),
+          Text(tr('Lens: '), style: const TextStyle(color: Colors.white54)),
           const SizedBox(width: 8),
           ChoiceChip(
-            label: const Text('Front'),
+            label: Text(tr('Front')),
             selected: front,
             onSelected: (_) => set(true),
           ),
           const SizedBox(width: 8),
           ChoiceChip(
-            label: const Text('Back'),
+            label: Text(tr('Back')),
             selected: !front,
             onSelected: (_) => set(false),
           ),
@@ -384,7 +452,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: TextField(
         controller: TextEditingController(text: '$value'),
         keyboardType: TextInputType.number,
-        decoration: InputDecoration(labelText: label),
+        decoration: InputDecoration(labelText: tr(label)),
         onChanged: (s) {
           final v = int.tryParse(s);
           if (v != null) onChanged(v);

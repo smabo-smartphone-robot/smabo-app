@@ -9,8 +9,10 @@
 
 ESP32ロボット用スマートフォンアプリ（Flutter製）。
 
-スマートフォンがロボットの「顔」になりつつ、センサ（IMU・GPS・カメラ）の送信と音声インタフェースを担います。
-接続先は smabo-brain（または smabo-brain-ros）のみです。走行・サーボの操作や ESP32 の設定は smabo-web で行います。
+スマートフォンがロボットの「顔」になり、センサ（IMU・GPS・カメラ）と音声のインタフェースを担います。
+アプリの中でサーバー（`packages/smabo_hub`）も動かすので、smabo-app と smabo-esp32 だけでロボットが動きます。
+ESP32 とブラウザ（smabo-web）はこのスマホにつなぎます。smabo-web もアプリに入っていて、スマホから配ります。
+走行・サーボの操作や ESP32 の設定は smabo-web で行います。
 
 ---
 
@@ -18,11 +20,13 @@ ESP32ロボット用スマートフォンアプリ（Flutter製）。
 
 | 機能 | 説明 |
 |------|------|
+| **サーバー** | ESP32・smabo-web・外部のプログラムがつなぐ WebSocket（`:9090`、rosbridge v2.0 互換）。smabo-web の画面も同じポートで配る。`smabo-app.local` という名前で見つかる（mDNS）。スリープするとサーバーも止まるので、アプリを前面に出している間は画面を消さない |
 | **顔表示** | カスタマイズ可能な2Dアニメーション顔（表情・色・形・まぶた・回転）。`/expression`（String、表情の名前）で表情、`/look_at`（PoseStamped）で視線を切替 |
-| **センサ送信** | IMU（`/imu/data`）・GPS（`/gps/fix`）を brain へ送信 |
-| **カメラ映像** | WebRTC で brain へ映像を送信（シグナリングは `/webrtc/offer`・`/webrtc/app_ice`・`/webrtc/answer`） |
-| **音声入力** | ウェイクワード「smabo」（または画面タップ）で発話を録音し、WAV を `/speech/audio` で brain へ送信。音声認識（STT）は brain 側で実行 |
+| **センサ送信** | IMU（`/imu/data`）・GPS（`/gps/fix`）を送信 |
+| **カメラ映像** | WebRTC で smabo-web へ映像を送信。画像処理（顔・色・ArUco・QR）もスマホで行い、結果を `/vision/detections`・`/vision/markers` で送る |
+| **音声入力** | ウェイクワード「smabo」（または画面タップ）のあとの発話をスマホで文字にして `/speech/recognized` で送る |
 | **発話** | `/speech/say`（String）を受信して TTS で読み上げ、吹き出しを表示 |
+| **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データのうち、設定で選んだものを送る |
 
 ---
 
@@ -33,44 +37,43 @@ ESP32ロボット用スマートフォンアプリ（Flutter製）。
 │
 ├── UI層
 │   ├── 顔画面        — 表情アニメーション（全画面）
-│   ├── ステータスバー — brain 接続状態・音声状態
+│   ├── ステータスバー — ESP32・外部のプログラムの接続状態・音声状態
 │   ├── センサ切替    — Voice / Camera / IMU / GPS の ON/OFF
 │   ├── 顔の設定      — 目の形・色・表情の編集
-│   └── 設定画面      — 接続先・カメラ・IMU・音声・表示
+│   └── 設定画面      — 言語・接続・カメラ・IMU・音声・表示
 │
 ├── State層
 │   └── AppState (Provider)
 │
 ├── Services
+│   ├── hub_service.dart     — サーバー（packages/smabo_hub）と mDNS
 │   ├── sensor_service.dart  — IMU / GPS
 │   ├── webrtc_service.dart  — カメラ映像（WebRTC）
-│   ├── speech_service.dart  — ウェイクワード検出・録音
+│   ├── vision_service.dart  — 画像処理
+│   ├── speech_service.dart  — ウェイクワード検出・音声認識・録音
 │   └── tts_service.dart     — 読み上げ
 │
-└── Core層
-    ├── connection/connection_manager.dart — brain への接続
-    ├── wire/ws_client.dart     — ROS非依存WebSocketクライアント
-    ├── wire/ros_compat.dart    — rosbridgeフォーマット互換レイヤ（ここだけ）
-    └── models/                 — FaceConfig, FaceExpression など
+├── Core層
+│   ├── connection/connection_manager.dart — サーバーへの接続（アプリの中の 127.0.0.1）
+│   ├── wire/ws_client.dart     — ROS非依存WebSocketクライアント
+│   ├── wire/ros_compat.dart    — rosbridgeフォーマット互換レイヤ（ここだけ）
+│   └── models/                 — FaceConfig, FaceExpression など
+│
+└── packages/smabo_hub     — サーバー（純粋な Dart。PC でも `dart run smabo_hub` で動く）
 ```
 
 ### 通信プロトコル
 
-WebSocket（rosbridge v2.0 互換 JSON）で brain に接続します。
+アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
+ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホのアドレス（`smabo-app.local:9090` など）でつなぎます。
 
-**接続先（設定画面で変更可）:**
+送信するトピックには送信元 prefix `/app` が付きます（サーバーが剥がして再配信）。
 
-| エンドポイント | デフォルト | 用途 |
-|---------------|-----------|------|
-| brain | `ws://smabo-brain.local:9090` | 顔・音声・センサ・カメラのシグナリング |
-
-送信するトピックには送信元 prefix `/app` が付きます（brain が剥がして再配信）。
-
-- 送信: `/imu/data`, `/gps/fix`, `/speech/audio`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
+- 送信: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
 - 受信: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
-- 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（smabo-brain / smabo-brain-ros のどちらでも同じ。表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
+- 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
 
-カメラ映像は WebSocket ではなく WebRTC で brain に送ります。
+カメラ映像は WebSocket ではなく WebRTC で送ります（シグナリングだけサーバーを通る）。
 
 ### 設定の REST API（ポート 8081）
 
@@ -85,11 +88,11 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 ```json
 {
-  "brain":   {"host": "smabo-brain.local", "port": 9090, "paired": true},
   "http":    {"port": 8081},
   "sensors": {"imu": {"enabled": false, "rate_hz": 20}, "gps": {"enabled": false},
-              "camera": {"enabled": false, "front": true}},
-  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP"},
+              "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
+  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
+              "send_text": true, "send_audio": false},
   "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},
@@ -97,11 +100,11 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 }
 ```
 
-`brain`・`http`・`app` と表情の一覧は読み取り専用です（brain の接続先はアプリの設定画面で変えます）。中身は `lib/core/models/phone_config.dart`、サーバーは `lib/services/config_server.dart`。
+`http`・`app` と表情の一覧は読み取り専用です。`send_*` は外部のプログラムに送るものです（`send_text` と `send_audio` は同時にはオンにできません。録音と音声認識はマイクを同時に使えないため）。中身は `lib/core/models/phone_config.dart`、サーバーは `lib/services/config_server.dart`。
 
 #### 表情は名前で選ぶ
 
-表情は**名前**で指定します（`/expression` の `std_msgs/String`、設定の `face.expression`）。名前は大文字小文字と前後の空白を区別せずに照らし合わせ、同じ名前は付けられません（追加・複製では「Angry (copy) 2」のように番号が付きます）。知らない名前が届いたときは表示を変えず、ログに残します。番号（id）はアプリの中だけで使い、画面には出さず変更もできません（下の `/face/expressions/<id>` の URL でだけ使います）。表情の名前を変えたら、その名前で呼んでいる brain のスクリプトなども合わせて直してください。
+表情は**名前**で指定します（`/expression` の `std_msgs/String`、設定の `face.expression`）。名前は大文字小文字と前後の空白を区別せずに照らし合わせ、同じ名前は付けられません（追加・複製では「Angry (copy) 2」のように番号が付きます）。知らない名前が届いたときは表示を変えず、ログに残します。番号（id）はアプリの中だけで使い、画面には出さず変更もできません（下の `/face/expressions/<id>` の URL でだけ使います）。表情の名前を変えたら、その名前で呼んでいる外部のプログラムなども合わせて直してください。
 
 #### 表情（`/face/...`）
 
@@ -118,17 +121,10 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 アプリの編集画面と同じく、左右共通（`per_eye: false`）のときは右目は左目のコピーになり、`per_eye` をオンにすると左目のコピーから始まります。スキーマを変えたら `UPDATE_FACE_SCHEMA=1 flutter test test/face_schema_test.dart` で `test/face_schema.json` を作り直します。
 
-### brain とのペアリング
+### 接続の制限
 
-smabo-brain（ペアリング有効時）につなぐには、一度だけペアリングします。smabo-esp32・smabo-sim と同じ仕組みです（`lib/core/wire/brain_pairing.dart`）。
-
-1. smabo-web の **Devices → Add phone** で招待コード（`ABCD-EFGH`、5 分・1 回限り）を出す
-2. アプリの **設定 → Connections → Invite code** に入れて **Pair**（または、まだペアリングしていないスマホの REST に `POST /config {"brain": {"invite": "ABCD-EFGH"}}`）
-3. brain からトークンと relay key が届き、トークンと relay key の SHA-256 だけを保存（shared_preferences）。以後は接続のたびに最初のフレームでトークンを見せる
-
-ペアリング後の REST API（8081）は **brain の中継（`X-Smabo-Relay-Key` 付き）しか受け付けず**（それ以外は 401）、CORS ヘッダーも返しません。smabo-web の Phone 設定は brain の `/devices/app/...` 経由になります。smabo-web でこのスマホを外す（または brain をリセットする）と、次の接続で "unauthorized" が返り、アプリはペアリングを忘れて招待を受け付ける状態に戻ります。設定画面の **Unpair** でも忘れられます。
-
-ペアリングなし（既定。`--pairing` なし）の brain や、返事をしない古い brain・smabo-brain-ros（2 秒待って返事がなければ）には、これまでどおりつながります。
+サーバーにはペアリングやパスワードはありません。同じ Wi-Fi にいる機器なら、どれでもつなげます。
+知らない人がいるネットワークでは使わないでください。
 
 ---
 
@@ -217,4 +213,4 @@ Android・iOS の欄に問題がないことを確認します。
 ## バージョンと互換性
 
 ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。対応表は
-[smabo-brain の README](https://github.com/smabo-smartphone-robot/smabo-brain#バージョンと互換性) にあります。
+[smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#バージョンと互換性) にあります。

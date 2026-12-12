@@ -157,11 +157,8 @@ class EyeAppearance {
     );
   }
 
-  /// Which appearance fields are meaningful for [shape] — used by the settings
-  /// UI to show only the relevant controls per eye type.
-  bool get usesSclera => shape == EyeShape.round;
-  bool get usesPupil => shape == EyeShape.round;
-  bool get usesSizes => shape == EyeShape.round;
+  /// Whether [shape] draws a highlight — the settings UI shows its controls
+  /// only then.
   bool get usesHighlight => shape == EyeShape.round || shape == EyeShape.heart;
 }
 

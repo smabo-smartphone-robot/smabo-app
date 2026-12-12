@@ -1,24 +1,19 @@
 import '../models/app_settings.dart';
 import '../wire/ws_client.dart';
 
-/// Owns the WebSocket connection to the brain device.
-///
-/// The brain (PC / Raspberry Pi) handles eye-follow gaze, speech, and sensor
-/// streams. It speaks the same rosbridge v2.0 JSON protocol as smabo-app.
+/// Owns the WebSocket connection to the server, smabo_hub inside this app
+/// ([AppSettings.serverUrl], 127.0.0.1). It speaks the server's rosbridge
+/// v2.0 JSON subset, like the ESP32 and the browsers.
 class ConnectionManager {
-  ConnectionManager() : brain = WsClient(label: 'Brain');
+  ConnectionManager() : server = WsClient(label: 'Server');
 
-  final WsClient brain;
+  final WsClient server;
 
   void applySettings(AppSettings settings) {
-    brain.connect(settings.brainUrl);
-  }
-
-  Future<void> disconnectAll() async {
-    await brain.disconnect();
+    server.connect(settings.serverUrl);
   }
 
   void dispose() {
-    brain.dispose();
+    server.dispose();
   }
 }

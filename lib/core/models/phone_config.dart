@@ -11,13 +11,13 @@ import 'face_expression.dart';
 ///
 /// ```
 /// {
-///   "brain":   {"host": str, "port": int, "paired": bool},  read-only
-///              (POST {"brain": {"invite": CODE}} pairs, see brain_pairing.dart)
 ///   "http":    {"port": int},                              read-only
 ///   "sensors": {"imu":    {"enabled": bool, "rate_hz": int},
 ///               "gps":    {"enabled": bool},
-///               "camera": {"enabled": bool, "front": bool}},
-///   "voice":   {"enabled": bool, "wake_word": str, "stt_locale": str},
+///               "camera": {"enabled": bool, "front": bool,
+///                          "send_results": bool, "send_video": bool}},  outside
+///   "voice":   {"enabled": bool, "wake_word": str, "stt_locale": str,
+///               "send_text": bool, "send_audio": bool},     outside
 ///   "speech":  {"tts": bool, "tts_language": str, "bubble": bool, "ignore_repeated": bool},
 ///   "face":    {"auto_hide": bool, "auto_hide_seconds": int,
 ///               "expression": str,          the name shown (matched ignoring case)
@@ -33,17 +33,23 @@ const phoneConfigPort = 8081;
 const appVersion = '0.2.0+5';
 
 Map<String, dynamic> phoneConfigToJson(AppSettings s, {int httpPort = phoneConfigPort}) => {
-      'brain': <String, dynamic>{'host': s.brainHost, 'port': s.brainPort},
       'http': {'port': httpPort},
       'sensors': {
         'imu': {'enabled': s.imuEnabled, 'rate_hz': s.imuRateHz},
         'gps': {'enabled': s.gpsEnabled},
-        'camera': {'enabled': s.cameraEnabled, 'front': s.cameraFront},
+        'camera': {
+          'enabled': s.cameraEnabled,
+          'front': s.cameraFront,
+          'send_results': s.sendResults,
+          'send_video': s.sendVideo,
+        },
       },
       'voice': {
         'enabled': s.voiceEnabled,
         'wake_word': s.wakeWord,
         'stt_locale': s.sttLocaleId,
+        'send_text': s.sendText,
+        'send_audio': s.sendAudio,
       },
       'speech': {
         'tts': s.ttsEnabled,
@@ -70,6 +76,10 @@ const phoneConfigWritable = <String, Type>{
   'voice.enabled': bool,
   'voice.wake_word': String,
   'voice.stt_locale': String,
+  'voice.send_text': bool,
+  'voice.send_audio': bool,
+  'sensors.camera.send_results': bool,
+  'sensors.camera.send_video': bool,
   'speech.tts': bool,
   'speech.tts_language': String,
   'speech.bubble': bool,
