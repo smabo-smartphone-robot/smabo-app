@@ -14,6 +14,29 @@ Driving, servo control and ESP32 settings are done in smabo-web.
 
 ---
 
+## Where it fits
+
+The orange box is this repository. The ESP32, smabo-web and outside programs connect to the server inside the phone.
+
+```mermaid
+flowchart LR
+  subgraph phone["📱 phone"]
+    app["📱 smabo-app<br/>face, sensors, speech, vision"]
+    hub["server :9090<br/>(inside the app)"]
+  end
+  web["🖥️ smabo-web<br/>browser"]
+  esp["🔌 smabo-esp32<br/>motors, servos, LiDAR"]
+  ext["🤖 outside programs<br/>smabo-ros etc. (PC)"]
+  app <-->|WebSocket| hub
+  web <-->|WebSocket| hub
+  esp <-->|WebSocket| hub
+  ext <-->|WebSocket| hub
+  app -.->|"camera (WebRTC)"| web
+  classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
+  class app here
+```
+
+
 ## Features
 
 | Feature | Description |
@@ -72,6 +95,21 @@ Topics it sends carry the source prefix `/app` (the server strips it and re-broa
 - On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
 
 Camera video goes over WebRTC, not WebSocket (only the signaling goes through the server).
+
+After connecting, the messages go like this:
+
+```mermaid
+sequenceDiagram
+  participant C as client (ESP32, smabo-web, parts of the app, …)
+  participant S as server (smabo_hub :9090)
+  participant O as other clients
+  C->>S: advertise (topics it sends), subscribe (topics it takes)
+  C->>S: /hello (protocol number)
+  S-->>C: /server/info
+  C->>S: publish /app/imu/data etc. (with the source prefix)
+  S->>O: /imu/data without the prefix, to those who subscribed
+```
+
 
 ### Settings REST API (port 8081)
 

@@ -16,6 +16,29 @@ ESP32 とブラウザ（smabo-web）はこのスマホにつなぎます。smabo
 
 ---
 
+## 全体の中での位置
+
+オレンジの枠がこのリポジトリです。ESP32・smabo-web・外部のプログラムは、スマホの中のサーバーにつなぎます。
+
+```mermaid
+flowchart LR
+  subgraph phone["📱 スマホ"]
+    app["📱 smabo-app<br/>顔・センサー・音声認識・画像処理"]
+    hub["サーバー :9090<br/>（アプリの中）"]
+  end
+  web["🖥️ smabo-web<br/>ブラウザ"]
+  esp["🔌 smabo-esp32<br/>モータ・サーボ・LiDAR"]
+  ext["🤖 外部のプログラム<br/>smabo-ros など（PC）"]
+  app <-->|WebSocket| hub
+  web <-->|WebSocket| hub
+  esp <-->|WebSocket| hub
+  ext <-->|WebSocket| hub
+  app -.->|"カメラ映像（WebRTC）"| web
+  classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
+  class app here
+```
+
+
 ## 機能概要
 
 | 機能 | 説明 |
@@ -74,6 +97,21 @@ ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホ
 - 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
 
 カメラ映像は WebSocket ではなく WebRTC で送ります（シグナリングだけサーバーを通る）。
+
+つないでからのやり取りは次のとおりです。
+
+```mermaid
+sequenceDiagram
+  participant C as クライアント（ESP32・smabo-web・アプリの各部分など）
+  participant S as サーバー（smabo_hub :9090）
+  participant O as ほかのクライアント
+  C->>S: advertise（送るトピック）・subscribe（受けるトピック）
+  C->>S: /hello（プロトコル番号）
+  S-->>C: /server/info
+  C->>S: publish /app/imu/data など（送信元 prefix 付き）
+  S->>O: prefix を外した /imu/data を、subscribe している相手へ
+```
+
 
 ### 設定の REST API（ポート 8081）
 
