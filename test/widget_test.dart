@@ -1,4 +1,4 @@
-// Unit tests for the rosbridge message builders/parsers and the brain protocol.
+// Unit tests for the rosbridge message builders/parsers and the server protocol.
 //
 // These run without a device and verify ROS message interoperability.
 

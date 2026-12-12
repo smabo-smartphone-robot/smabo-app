@@ -9,19 +9,12 @@ import 'package:smabo/services/config_server.dart';
 void main() {
   test('settings tree follows the shared schema (smabo-sim serves the same)', () {
     final j = phoneConfigToJson(AppSettings());
-    expect(j.keys.toSet(), {'brain', 'http', 'sensors', 'voice', 'speech', 'face', 'app'});
+    expect(j.keys.toSet(), {'http', 'sensors', 'voice', 'speech', 'face', 'app'});
     expect(j['http'], {'port': 8081});
     expect(j['sensors']['imu'], {'enabled': false, 'rate_hz': 100});
     expect(j['face']['expression'], 'Normal');
     expect(j['face']['expressions'], containsAllInOrder(['Normal', 'Sleepy', 'Angry']));
     expect(j['app']['schema'], 1);
-  });
-
-  test('the brain section takes the pairing status (phoneConfig() adds it)', () {
-    final j = phoneConfigToJson(AppSettings());
-    // a Map<String, Object> literal would throw here at run time
-    (j['brain'] as Map<String, dynamic>).addAll(<String, dynamic>{'paired': true});
-    expect(j['brain']['paired'], isTrue);
   });
 
   test('appVersion matches pubspec.yaml', () {
@@ -32,7 +25,7 @@ void main() {
   test('patch keeps writable, well-typed values and lists the rest', () {
     final p = parsePhoneConfigPatch({
       'sensors': {'imu': {'rate_hz': 500.0, 'enabled': true}, 'gps': {'enabled': 'yes'}},
-      'brain': {'host': 'x'},
+      'server': {'host': 'x'},
       'face': {'expression': ' angry ', 'expressions': []},
       'voice': {'wake_word': '  ねえ '},
       'nope': 1,
@@ -43,7 +36,7 @@ void main() {
       'voice.wake_word': 'ねえ',
       'face.expression': 'angry',
     });
-    expect(p.ignored..sort(), ['brain.host', 'face.expressions', 'nope', 'sensors.gps.enabled']);
+    expect(p.ignored..sort(), ['face.expressions', 'nope', 'sensors.gps.enabled', 'server.host']);
     for (final bad in [3, 'Sad', '']) {
       expect(parsePhoneConfigPatch({'face': {'expression': bad}}, expressionNames: ['Normal']).ignored,
           ['face.expression']);
@@ -51,10 +44,10 @@ void main() {
   });
 
   test('patch ignores an unknown or mistyped expression', () {
-    final p = parsePhoneConfigPatch({'brain': {'host': 'x'}, 'face': {'expression': 3, 'expressions': []},
+    final p = parsePhoneConfigPatch({'server': {'host': 'x'}, 'face': {'expression': 3, 'expressions': []},
       'nope': 1, 'sensors': {'gps': {'enabled': 'yes'}}}, expressionNames: ['Normal']);
     expect(p.ignored..sort(),
-        ['brain.host', 'face.expression', 'face.expressions', 'nope', 'sensors.gps.enabled']);
+        ['face.expression', 'face.expressions', 'nope', 'sensors.gps.enabled', 'server.host']);
   });
 
   test('REST /config: GET, POST, CORS, errors', () async {

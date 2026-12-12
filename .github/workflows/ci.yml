@@ -19,3 +19,6 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Hub package tests
+        working-directory: packages/smabo_hub
+        run: dart test

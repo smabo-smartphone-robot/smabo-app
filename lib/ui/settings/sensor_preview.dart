@@ -3,6 +3,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../services/sensor_service.dart';
 import '../../state/app_state.dart';
+import '../../core/i18n/i18n.dart';
 
 /// Live preview of the phone sensors (camera, IMU, GPS) in settings.
 class SensorPreview extends StatelessWidget {
@@ -44,7 +45,7 @@ class SensorPreview extends StatelessWidget {
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: Text(title),
+          title: Text(tr(title)),
           value: on,
           onChanged: onToggle,
         ),
@@ -58,7 +59,7 @@ class SensorPreview extends StatelessWidget {
 
   // ----------------------------------------------------------- camera
   Widget _cameraPreview() {
-    return const _Hint('映像はブラウザ（smabo-web）で確認してください');
+    return const _Hint('Watch the video in the browser (smabo-web)');
   }
 
   // -------------------------------------------------------------- IMU
@@ -118,6 +119,6 @@ class _Hint extends StatelessWidget {
   const _Hint(this.text);
   final String text;
   @override
-  Widget build(BuildContext context) => Text(text,
+  Widget build(BuildContext context) => Text(tr(text),
       style: const TextStyle(color: Colors.white38, fontSize: 12));
 }

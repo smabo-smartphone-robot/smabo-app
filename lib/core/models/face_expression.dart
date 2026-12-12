@@ -29,7 +29,7 @@ List<FaceExpression> withUniqueNames(List<FaceExpression> list) {
 
 /// One named facial expression: a [FaceConfig] (colours, sizes and the per-eye
 /// [EyeAppearance]) plus an internal integer [id]. The [name] is unique
-/// (ignoring case) and is how others pick it: a brain device sends it over
+/// (ignoring case) and is how others pick it: a program outside the phone sends it over
 /// `/expression` (`std_msgs/String`), smabo-web sets it as `face.expression`.
 /// The [id] is only this app's handle (storage, the `/face/expressions/<id>`
 /// editing API) and is never shown or edited.

@@ -8,6 +8,7 @@ import 'face/face_screen.dart';
 import 'settings/settings_screen.dart';
 import 'widgets/sensor_toggle_bar.dart';
 import 'widgets/status_bar.dart';
+import '../core/i18n/i18n.dart';
 
 /// Root scaffold: the face screen with a thin status bar (connection + voice)
 /// and a sensor toggle bar overlaid. Both overlays auto-hide after a delay
@@ -25,7 +26,7 @@ class _HomePagerState extends State<HomePager> {
   @override
   void initState() {
     super.initState();
-    // Show a transient banner whenever the brain endpoint connects or disconnects.
+    // Show a transient banner whenever the server endpoint connects or disconnects.
     _connSub = context.read<AppState>().connectionEvents.listen((msg) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -83,7 +84,7 @@ class _HomePagerState extends State<HomePager> {
                       const Expanded(child: SensorToggleBar()),
                       IconButton(
                         icon: const Icon(Icons.settings),
-                        tooltip: 'Settings',
+                        tooltip: tr('Settings'),
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => const SettingsScreen(),

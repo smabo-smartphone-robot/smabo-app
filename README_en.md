@@ -7,8 +7,10 @@
 
 A smartphone app for the ESP32 robot (Flutter).
 
-The phone becomes the robot's "face" and also sends sensor data (IMU, GPS, camera) and handles the voice interface.
-It connects only to smabo-brain (or smabo-brain-ros). Driving, servo control and ESP32 settings are done in smabo-web.
+The phone becomes the robot's "face" and handles the sensors (IMU, GPS, camera) and the voice interface.
+The app also runs the server (`packages/smabo_hub`), so smabo-app and smabo-esp32 are all the robot needs.
+The ESP32 and browsers (smabo-web) connect to this phone. smabo-web is bundled in the app and served from the phone.
+Driving, servo control and ESP32 settings are done in smabo-web.
 
 ---
 
@@ -16,11 +18,13 @@ It connects only to smabo-brain (or smabo-brain-ros). Driving, servo control and
 
 | Feature | Description |
 |---------|-------------|
+| **Server** | The WebSocket (`:9090`, rosbridge v2.0 compatible) that the ESP32, smabo-web and programs outside the phone connect to. smabo-web's pages are served on the same port. Found as `smabo-app.local` (mDNS). The server stops when the phone sleeps, so the screen stays on while the app is in front |
 | **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/expression` (String, the expression's name) switches the expression; `/look_at` (PoseStamped) moves the gaze |
-| **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) to the brain |
-| **Camera** | Sends video to the brain over WebRTC (signaling on `/webrtc/offer`, `/webrtc/app_ice`, `/webrtc/answer`) |
-| **Voice input** | The wake word "smabo" (or tapping the screen) starts recording; the WAV is sent to the brain on `/speech/audio`. Speech recognition (STT) runs on the brain |
+| **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) |
+| **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
+| **Voice input** | After the wake word "smabo" (or tapping the screen), the phone turns what is said into text and sends it on `/speech/recognized` |
 | **Speech** | Receives `/speech/say` (String), reads it aloud with TTS and shows a speech bubble |
+| **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio |
 
 ---
 
@@ -31,44 +35,43 @@ Smartphone (smabo-app)
 │
 ├── UI layer
 │   ├── Face screen     — animated expressions (full screen)
-│   ├── Status bar      — brain connection and voice state
+│   ├── Status bar      — ESP32 / outside program connection and voice state
 │   ├── Sensor toggles  — Voice / Camera / IMU / GPS on/off
 │   ├── Face settings   — editing eye shapes, colors and expressions
-│   └── Settings screen — connection, camera, IMU, voice, display
+│   └── Settings screen — language, connections, camera, IMU, voice, display
 │
 ├── State layer
 │   └── AppState (Provider)
 │
 ├── Services
+│   ├── hub_service.dart     — the server (packages/smabo_hub) and mDNS
 │   ├── sensor_service.dart  — IMU / GPS
 │   ├── webrtc_service.dart  — camera video (WebRTC)
-│   ├── speech_service.dart  — wake word detection, recording
+│   ├── vision_service.dart  — image processing
+│   ├── speech_service.dart  — wake word detection, recognition, recording
 │   └── tts_service.dart     — reading aloud
 │
-└── Core layer
-    ├── connection/connection_manager.dart — connection to the brain
-    ├── wire/ws_client.dart     — WebSocket client with no ROS dependency
-    ├── wire/ros_compat.dart    — rosbridge format compatibility layer (only here)
-    └── models/                 — FaceConfig, FaceExpression, etc.
+├── Core layer
+│   ├── connection/connection_manager.dart — connection to the server (127.0.0.1, inside the app)
+│   ├── wire/ws_client.dart     — WebSocket client with no ROS dependency
+│   ├── wire/ros_compat.dart    — rosbridge format compatibility layer (only here)
+│   └── models/                 — FaceConfig, FaceExpression, etc.
+│
+└── packages/smabo_hub     — the server (pure Dart; also runs on a PC with `dart run smabo_hub`)
 ```
 
 ### Protocol
 
-It connects to the brain over WebSocket (rosbridge v2.0 compatible JSON).
+The parts of the app connect to the server inside the app (`ws://127.0.0.1:9090`) over WebSocket (rosbridge v2.0 compatible JSON).
+The ESP32, smabo-web and programs outside the phone connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
 
-**Endpoint (changeable in the settings screen):**
+Topics it sends carry the source prefix `/app` (the server strips it and re-broadcasts).
 
-| Endpoint | Default | Purpose |
-|----------|---------|---------|
-| brain | `ws://smabo-brain.local:9090` | Face, voice, sensors, camera signaling |
-
-Topics it sends carry the source prefix `/app` (the brain strips it and re-broadcasts).
-
-- Sends: `/imu/data`, `/gps/fix`, `/speech/audio`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
+- Sends: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
 - Receives: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
-- On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the same for smabo-brain and smabo-brain-ros; the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
+- On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
 
-Camera video goes to the brain over WebRTC, not WebSocket.
+Camera video goes over WebRTC, not WebSocket (only the signaling goes through the server).
 
 ### Settings REST API (port 8081)
 
@@ -83,11 +86,11 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 
 ```json
 {
-  "brain":   {"host": "smabo-brain.local", "port": 9090, "paired": true},
   "http":    {"port": 8081},
   "sensors": {"imu": {"enabled": false, "rate_hz": 20}, "gps": {"enabled": false},
-              "camera": {"enabled": false, "front": true}},
-  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP"},
+              "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
+  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
+              "send_text": true, "send_audio": false},
   "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},
@@ -95,11 +98,11 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 }
 ```
 
-`brain`, `http`, `app` and the list of expressions are read-only (change the brain address in the app's settings screen). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
+`http`, `app` and the list of expressions are read-only. `send_*` are what goes to programs outside the phone (`send_text` and `send_audio` cannot both be on: recording and speech recognition cannot use the mic at the same time). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
 
 #### Expressions are chosen by name
 
-Expressions are given by **name** (`std_msgs/String` on `/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update brain scripts and anything else that calls it by that name.
+Expressions are given by **name** (`std_msgs/String` on `/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update programs outside the phone and anything else that calls it by that name.
 
 #### Expressions (`/face/...`)
 
@@ -116,17 +119,10 @@ Expressions can also be edited on the same port. smabo-web's "Edit expressions" 
 
 As in the app's editor, when both eyes are shared (`per_eye: false`) the right eye is a copy of the left; turning `per_eye` on starts from a copy of the left eye. When you change the schema, regenerate `test/face_schema.json` with `UPDATE_FACE_SCHEMA=1 flutter test test/face_schema_test.dart`.
 
-### Pairing with the brain
+### Who can connect
 
-To connect to smabo-brain with pairing on, pair once. It is the same mechanism as smabo-esp32 and smabo-sim (`lib/core/wire/brain_pairing.dart`).
-
-1. Create an invite code (`ABCD-EFGH`, valid 5 minutes, once) with **Devices → Add phone** in smabo-web
-2. Enter it in the app under **Settings → Connections → Invite code** and press **Pair** (or send `POST /config {"brain": {"invite": "ABCD-EFGH"}}` to the REST API of a phone that is not yet paired)
-3. The brain sends a token and a relay key; the app saves the token and only the SHA-256 of the relay key (shared_preferences). From then on it shows the token in the first frame of every connection
-
-After pairing, the REST API (8081) **accepts only requests relayed by the brain (with `X-Smabo-Relay-Key`)** (others get 401) and sends no CORS headers. smabo-web's Phone settings go through the brain's `/devices/app/...`. If you remove this phone in smabo-web (or reset the brain), the next connection returns "unauthorized", and the app forgets the pairing and accepts invites again. **Unpair** in the settings screen also forgets it.
-
-It still connects as before to a brain without pairing (the default, no `--pairing`), and to older brains or smabo-brain-ros that do not answer (after waiting 2 seconds for an answer).
+The server has no pairing or password: any device on the same Wi-Fi can connect.
+Do not use it on a network shared with people you do not know.
 
 ---
 
@@ -215,4 +211,4 @@ Check that the Android and iOS sections show no problems.
 ## Versions and compatibility
 
 Combine smabo repositories with the same minor number (`0.2.x`, etc.). The table is in
-[smabo-brain's README](https://github.com/smabo-smartphone-robot/smabo-brain/blob/main/README_en.md#versions-and-compatibility).
+[smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#versions-and-compatibility).

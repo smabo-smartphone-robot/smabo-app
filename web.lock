@@ -1,0 +1,5 @@
+# The smabo-web build this app serves from the phone (tools/fetch_web.sh).
+# version: a smabo-web release tag without the "v"
+# sha256:  of smabo-web-<version>.zip (the release's .sha256 file)
+version=0.3.0
+sha256=

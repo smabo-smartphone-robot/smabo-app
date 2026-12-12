@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 0.2.0+5
 
 environment:
-  sdk: '>=3.2.0 <4.0.0'
+  sdk: '>=3.10.0 <4.0.0'
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -29,6 +29,8 @@ environment:
 # versions available, run `flutter pub outdated`.
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
 
   cupertino_icons: ^1.0.2
@@ -42,8 +44,11 @@ dependencies:
   # Persistent settings
   shared_preferences: ^2.3.0
 
-  # SHA-256 of the brain's relay key (pairing)
-  crypto: ^3.0.3
+  # The hub (ESP32 and browsers connect to the phone); pure Dart, also runs on a PC
+  smabo_hub:
+    path: packages/smabo_hub
+  # OpenCV for the app's own image processing (face / colour / ArUco / QR).
+  dartcv4: ^2.2.2
 
   # Voice
   speech_to_text: ^7.4.0
@@ -88,6 +93,11 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # smabo-web, served from the phone (tools/fetch_web.sh puts the zip here)
+  assets:
+    - assets/web/
+    - assets/vision/
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg
@@ -118,3 +128,10 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/custom-fonts/#from-packages
+
+# dartcv4 builds only some OpenCV modules by default; the detectors need
+# ArUco and objdetect (QR / Haar face) too.
+hooks:
+  user_defines:
+    dartcv4:
+      include_modules: [imgcodecs, imgproc, objdetect, calib3d, aruco]

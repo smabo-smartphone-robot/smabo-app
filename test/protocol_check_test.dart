@@ -12,13 +12,13 @@ void main() {
     expect(hello['version'], appVersion);
   });
 
-  test('brain info warns only when the protocol differs', () {
+  test('server info warns only when the protocol differs', () {
     Map<String, dynamic> info(Object protocol) => {
-          'data': jsonEncode({'protocol': protocol, 'brain': 'smabo-brain', 'version': '0.1.0'})
+          'data': jsonEncode({'protocol': protocol, 'server': 'smabo-app', 'version': '0.1.0'})
         };
-    expect(RosProtocol.brainInfoWarning(info(RosProtocol.version)), isNull);
-    expect(RosProtocol.brainInfoWarning(info(RosProtocol.version + 1)), contains('protocol'));
-    expect(RosProtocol.brainInfoWarning({'data': 'not json'}), isNull);
-    expect(RosProtocol.brainInfoWarning(const {}), isNull);
+    expect(RosProtocol.serverInfoWarning(info(RosProtocol.version)), isNull);
+    expect(RosProtocol.serverInfoWarning(info(RosProtocol.version + 1)), contains('protocol'));
+    expect(RosProtocol.serverInfoWarning({'data': 'not json'}), isNull);
+    expect(RosProtocol.serverInfoWarning(const {}), isNull);
   });
 }

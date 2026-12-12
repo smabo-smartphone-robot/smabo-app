@@ -63,10 +63,10 @@ class ImuFusion {
 }
 
 /// Publishes phone IMU (`sensor_msgs/Imu`) and GPS (`sensor_msgs/NavSatFix`)
-/// to the brain device. Each stream is independently toggled and can run from any
+/// to the server. Each stream is independently toggled and can run from any
 /// app mode.
 ///
-/// The caller supplies a [publish] sink (topic, msg) — wired to the brain
+/// The caller supplies a [publish] sink (topic, msg) — wired to the server
 /// [WsClient]. The IMU is sent once per gyroscope event (see [ImuFusion]); the
 /// on-screen preview gets at most [previewHz] of them.
 class SensorService {

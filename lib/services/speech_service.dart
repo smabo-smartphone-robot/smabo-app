@@ -12,18 +12,22 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 /// Phase of the voice pipeline.
 ///
 /// [idle] — not listening. [listeningForWake] — continuously listening for the
-/// wake word. [recognizing] — wake word heard, now *recording* the utterance
-/// (the STT itself runs on smabo-brain, not here).
+/// wake word. [recognizing] — wake word heard, now recognising the utterance
+/// (on the phone), or recording it for an extension's own STT.
 enum VoiceState { idle, listeningForWake, recognizing }
 
-/// Wake-word detection on the phone, with the actual speech-to-text done on
-/// smabo-brain.
+/// Wake word and speech-to-text on the phone.
 ///
-/// The phone uses the platform's on-device recogniser ([speech_to_text]) only
-/// to spot the wake word. Once heard it stops that recogniser, **records the
-/// spoken utterance** ([record], 16 kHz mono PCM) until a short silence, wraps
-/// it as a WAV and emits it (base64) on [onAudio]; smabo-brain transcribes it
-/// and publishes `/speech/recognized`.
+/// The platform's recogniser ([speech_to_text]) spots the wake word. Once heard,
+/// the same recogniser transcribes the next utterance and emits the text on
+/// [onRecognized] (the app publishes it as `/speech/recognized`).
+///
+/// When [recordAudio] is on (to send the audio outside, for speech recognition
+/// there), the utterance is instead **recorded** ([record], 16 kHz mono PCM)
+/// until a short silence, wrapped as a WAV and emitted (base64) on [onAudio];
+/// the app sends it as `/speech/audio`. Not both: while the platform
+/// recogniser listens, a recording gets only silence (seen on a Galaxy S25,
+/// peak RMS 4), so the mic serves one of them at a time.
 ///
 /// Wake-word matching is fuzzy because a Japanese recogniser transcribes
 /// "smabo" as katakana (e.g. スマホ / スマボ), not the latin word — so we match
@@ -45,12 +49,26 @@ class SpeechService {
   // --- recording / silence detection ---
   static const int _sampleRate = 16000;     // STT-friendly mono rate
   static const int _silenceMs = 1500;       // stop after this much continuous silence
+  static const int _firstVoiceMs = 5000;    // give up when nothing is said this long
   static const double _silenceRms = 600.0;  // int16 RMS at/under this = silence
   final BytesBuilder _pcm = BytesBuilder();
   StreamSubscription<Uint8List>? _recSub;
   Timer? _silenceTimer;
   int _lastVoiceAtMs = 0;
   bool _heardVoice = false;
+  double _peakRms = 0; // loudest chunk of the recording (to tell a muted mic)
+
+  /// Record the utterance (to send the audio outside) instead of recognising it.
+  bool recordAudio = false;
+
+  // The parts of the current utterance still running (recognition, recording).
+  int _parts = 0;
+  bool _recording = false;
+
+  // Command recognition (after the wake word): whether it has ended, and the
+  // latest text heard (some recognisers end without a final result).
+  bool _commandDone = true;
+  String _commandText = '';
 
   VoiceState _state = VoiceState.idle;
   VoiceState get state => _state;
@@ -58,6 +76,7 @@ class SpeechService {
 
   final _stateController = StreamController<VoiceState>.broadcast();
   final _audioController = StreamController<String>.broadcast();
+  final _recognizedController = StreamController<String>.broadcast();
   final _partialController = StreamController<String>.broadcast();
   final _debugController = StreamController<String>.broadcast();
   final _wakeController = StreamController<void>.broadcast();
@@ -69,8 +88,11 @@ class SpeechService {
   Stream<void> get onWake => _wakeController.stream;
 
   /// Emits a base64-encoded 16 kHz mono WAV once an utterance has been recorded
-  /// (wake word heard → recorded until silence). smabo-brain runs the STT.
+  /// (only with [recordAudio]), for speech recognition outside.
   Stream<String> get onAudio => _audioController.stream;
+
+  /// Emits the recognised text of the utterance after the wake word.
+  Stream<String> get onRecognized => _recognizedController.stream;
 
   /// Emits live wake-word transcripts / recording hints for on-screen feedback.
   Stream<String> get onPartial => _partialController.stream;
@@ -204,10 +226,78 @@ class SpeechService {
 
   Future<void> _onWakeDetected() async {
     if (_state == VoiceState.recognizing) return; // already recording
-    _log('✅ Wake word detected → recording');
+    _log(recordAudio ? '✅ Wake word detected → recording' : '✅ Wake word detected → listening');
     if (!_wakeController.isClosed) _wakeController.add(null);
     await _stt.stop();
-    await _startRecording();
+    await _startUtterance();
+  }
+
+  /// Recognise the utterance here, or record it when [recordAudio].
+  /// Enter the recognising state (and cancel any pending wake re-listen)
+  /// before any await, so late callbacks from the just-stopped wake
+  /// recogniser are ignored (see _onWakeResult).
+  Future<void> _startUtterance() async {
+    _restartTimer?.cancel();
+    _setState(VoiceState.recognizing);
+    _parts = 1;
+    await (recordAudio ? _startRecording() : _startCommandStt());
+  }
+
+  /// One part of the utterance ended; back to the wake word after the last.
+  void _partDone() {
+    if (--_parts > 0) return;
+    _setState(VoiceState.idle);
+    _restartWake(delayMs: 500);
+  }
+
+  // ------------------------------------------------- recognition on the phone
+  Future<void> _startCommandStt() async {
+    _commandDone = false;
+    _commandText = '';
+    _partialController.add('お話しください');
+    // Let the wake session finish closing before opening the next one.
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (_state != VoiceState.recognizing) return;
+    try {
+      await _stt.listen(
+        onResult: _onCommandResult,
+        listenOptions: SpeechListenOptions(
+          localeId: _localeId,
+          listenFor: const Duration(seconds: 15),
+          pauseFor: const Duration(milliseconds: _silenceMs + 500),
+          listenMode: ListenMode.dictation,
+          partialResults: true,
+          cancelOnError: true,
+        ),
+      );
+    } catch (e) {
+      _log('command listen failed: $e');
+      _finishCommand(null);
+    }
+  }
+
+  void _onCommandResult(SpeechRecognitionResult result) {
+    if (_state != VoiceState.recognizing || _commandDone) return;
+    final text = result.recognizedWords.trim();
+    if (text.isNotEmpty) {
+      _commandText = text;
+      _partialController.add(text);
+    }
+    if (result.finalResult) _finishCommand(_commandText);
+  }
+
+  /// End command recognition: emit [text] (when any) and go back to the wake word.
+  void _finishCommand(String? text) {
+    if (_commandDone) return;
+    _commandDone = true;
+    if (text != null && text.isNotEmpty) {
+      _log('🗣 Recognised: "$text"');
+      if (!_recognizedController.isClosed) _recognizedController.add(text);
+    } else {
+      _log('(no speech recognised)');
+    }
+    _stt.stop();
+    _partDone();
   }
 
   /// Skip the wake word and start recording immediately (manual fallback,
@@ -219,20 +309,17 @@ class SpeechService {
     }
     _enabled = true;
     if (_state == VoiceState.recognizing) return;
-    _log('🎤 Manual recording started');
+    _log('🎤 Manual voice input started');
     if (!_wakeController.isClosed) _wakeController.add(null);
     await _stt.stop();
-    await _startRecording();
+    await _startUtterance();
   }
 
   // --------------------------------------------------------------- recording
   Future<void> _startRecording() async {
-    // Enter the recording state up-front (and cancel any pending wake re-listen)
-    // BEFORE any await, so late callbacks from the just-stopped wake recogniser
-    // are ignored (see _onWakeResult) even during the hasPermission() gap.
-    _restartTimer?.cancel();
-    _setState(VoiceState.recognizing);
+    _recording = true;
     _pcm.clear();
+    _peakRms = 0;
     _heardVoice = false;
     _lastVoiceAtMs = DateTime.now().millisecondsSinceEpoch;
 
@@ -243,7 +330,8 @@ class SpeechService {
     if (!await rec.hasPermission()) {
       _log('⚠️ No mic permission for recording');
       await _disposeRecorder();
-      _restartWake();
+      _recording = false;
+      _partDone();
       return;
     }
     try {
@@ -265,32 +353,35 @@ class SpeechService {
     } catch (e) {
       _log('startStream failed: $e');
       await _disposeRecorder();
-      _restartWake();
+      _recording = false;
+      _partDone();
     }
   }
 
   void _onPcmChunk(Uint8List chunk) {
     _pcm.add(chunk);
-    if (_rms16(chunk) > _silenceRms) {
+    final rms = _rms16(chunk);
+    if (rms > _peakRms) _peakRms = rms;
+    if (rms > _silenceRms) {
       _heardVoice = true;
       _lastVoiceAtMs = DateTime.now().millisecondsSinceEpoch;
     }
-    _partialController.add(_heardVoice ? '🎙 録音中…' : 'お話しください');
     _checkSilence();
   }
 
   void _checkSilence() {
-    if (_state != VoiceState.recognizing) return;
+    if (!_recording) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastVoiceAtMs >= _silenceMs) {
+    // Before any voice, wait longer (the person may start a moment later).
+    if (now - _lastVoiceAtMs >= (_heardVoice ? _silenceMs : _firstVoiceMs)) {
       // Only send when we actually captured speech; pure silence is discarded.
       _finishRecording(send: _heardVoice);
     }
   }
 
   Future<void> _finishRecording({required bool send}) async {
-    if (_state != VoiceState.recognizing) return; // guard against re-entry
-    _setState(VoiceState.idle);
+    if (!_recording) return; // guard against re-entry
+    _recording = false;
     _silenceTimer?.cancel();
     _silenceTimer = null;
     await _recSub?.cancel();
@@ -301,15 +392,13 @@ class SpeechService {
     _pcm.clear();
     if (send && pcm.isNotEmpty) {
       final wav = _buildWav(pcm, _sampleRate, 1, 16);
-      _log('🎤 Utterance captured (${pcm.length} B PCM) → brain');
+      _log('🎤 Utterance recorded (${pcm.length} B PCM, peak RMS ${_peakRms.round()})');
       if (!_audioController.isClosed) _audioController.add(base64Encode(wav));
     } else {
-      _log('(no speech captured)');
+      _log('(no speech captured, peak RMS ${_peakRms.round()})');
     }
-    // Let the OS finish releasing the mic before the wake recogniser reacquires
-    // it, otherwise the next wake session silently fails to start.
-    await Future.delayed(const Duration(milliseconds: 350));
-    _restartWake();
+    // The wake recogniser reacquires the mic after a delay (see _partDone).
+    _partDone();
   }
 
   /// RMS amplitude of a little-endian 16-bit PCM chunk (0..32767-ish).
@@ -363,6 +452,13 @@ class SpeechService {
 
   void _onStatus(String status) {
     if (!_enabled) return;
+    // Command recognition stopped. A final result may still follow; if none
+    // does, send what was heard so far (nothing when nothing was said).
+    if (_state == VoiceState.recognizing && !_commandDone &&
+        (status == 'done' || status == 'notListening')) {
+      Future.delayed(const Duration(milliseconds: 500), () => _finishCommand(_commandText));
+      return;
+    }
     // While waiting for the wake word, the platform ends a session after
     // silence; reopen it. (During recording the wake recogniser is stopped.)
     // Routine statuses are not logged — they fire constantly in always-on mode.
@@ -374,6 +470,11 @@ class SpeechService {
 
   void _onError(SpeechRecognitionError error) {
     if (!_enabled) return;
+    if (_state == VoiceState.recognizing && !_commandDone) {
+      _log('stt error while listening: ${error.errorMsg}');
+      _finishCommand(_commandText);
+      return;
+    }
     if (_state != VoiceState.listeningForWake) return;
     // error_speech_timeout / error_no_match are the NORMAL outcome of always-on
     // wake listening (no speech in the window) — just reopen calmly. Other
@@ -424,6 +525,7 @@ class SpeechService {
     _stt.stop();
     _stateController.close();
     _audioController.close();
+    _recognizedController.close();
     _partialController.close();
     _debugController.close();
     _wakeController.close();

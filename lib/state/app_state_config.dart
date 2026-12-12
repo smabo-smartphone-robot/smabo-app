@@ -1,40 +1,17 @@
 part of 'app_state.dart';
 
 /// The phone's settings over REST, like the ESP32's: [configServer] serves
-/// `GET/POST /config` (port 8081); the brain connection carries the notices
+/// `GET/POST /config` (port 8081); the server connection carries the notices
 /// smabo-web listens to:
 ///   /app/phone/config_url  where the API is (on connect and every 5 s)
 ///   /app/phone/config      the whole tree (on connect and after every change)
 extension AppStateConfig on AppState {
-  Map<String, dynamic> phoneConfig() {
-    final c = phoneConfigToJson(settings, httpPort: configServer.boundPort ?? configServer.port);
-    (c['brain'] as Map<String, dynamic>).addAll(pairing.status());
-    return c;
-  }
-
-  /// Pair with the brain using an invite code from smabo-web (Settings, or
-  /// `{"brain": {"invite": CODE}}` on the REST API): reconnect and show it.
-  void pairWithBrain(String code) {
-    pairing.setInvite(code);
-    if (pairing.invite.isEmpty) return;
-    _addLog('🔒 Pairing with the brain…');
-    connections.brain.retryNow();
-    _notify();
-  }
-
-  /// Forget the brain's token (Settings → Brain → Unpair).
-  Future<void> unpairBrain() async {
-    await pairing.forget();
-    _addLog('🔒 Forgot the pairing with the brain');
-    connections.brain.retryNow();
-    _notify();
-  }
+  Map<String, dynamic> phoneConfig() =>
+      phoneConfigToJson(settings, httpPort: configServer.boundPort ?? configServer.port);
 
   /// Apply a partial settings tree (POST /config) through the same setters the
   /// settings screen uses. Returns the paths that were ignored.
   Future<List<String>> applyPhoneConfig(Map<String, dynamic> patch) async {
-    final invite = takeInvite(patch);
-    if (invite != null) pairWithBrain(invite);
     final p = parsePhoneConfigPatch(patch,
         expressionNames: [for (final e in settings.expressions) e.name]);
     _configBatch++;
@@ -57,6 +34,14 @@ extension AppStateConfig on AppState {
             await setWakeWord(v as String);
           case 'voice.stt_locale':
             await setSttLocale(v as String);
+          case 'voice.send_text':
+            await setSendOutside('text', v as bool);
+          case 'voice.send_audio':
+            await setSendOutside('audio', v as bool);
+          case 'sensors.camera.send_results':
+            await setSendOutside('results', v as bool);
+          case 'sensors.camera.send_video':
+            await setSendOutside('video', v as bool);
           case 'speech.tts':
             if (v != settings.ttsEnabled) await toggleTts(v as bool);
           case 'speech.tts_language':
@@ -98,8 +83,8 @@ extension AppStateConfig on AppState {
   }
 
   void _publishPhoneConfig() {
-    if (connections.brain.status != WsStatus.connected) return;
-    _publishToBrain(RosTopics.phoneConfig, {'data': jsonEncode(phoneConfig())});
+    if (connections.server.status != WsStatus.connected) return;
+    _publishToServer(RosTopics.phoneConfig, {'data': jsonEncode(phoneConfig())});
   }
 
   Future<void> _startConfigServer() async {
@@ -110,7 +95,7 @@ extension AppStateConfig on AppState {
     }
   }
 
-  /// After (re)connecting: find our address on the brain's network, then
+  /// After (re)connecting: find our address on the server's network, then
   /// announce the API now and every 5 s, and send the settings once.
   Future<void> _announceConfig() async {
     _publishPhoneConfig();
@@ -123,22 +108,33 @@ extension AppStateConfig on AppState {
   void _publishConfigUrl() {
     final url = _configUrl;
     final port = configServer.boundPort;
-    if (url == null || port == null || connections.brain.status != WsStatus.connected) return;
-    _publishToBrain(RosTopics.phoneConfigUrl, {'data': url});
+    if (url == null || port == null || connections.server.status != WsStatus.connected) return;
+    _publishToServer(RosTopics.phoneConfigUrl, {'data': url});
   }
 
-  /// `http://<our address toward the brain>:<port>`: the interface that
-  /// actually reaches the brain (Wi-Fi, not cellular).
+  /// `http://<this phone's Wi-Fi address>:<port>`.
+  ///
+  /// The Wi-Fi address (not cellular, not loopback), picked from this
+  /// phone's interfaces. (A client socket's `address` is the remote one in
+  /// Dart, so it cannot tell this.)
   Future<String?> _localUrl() async {
     final port = configServer.boundPort;
     if (port == null) return null;
     try {
-      final s = await Socket.connect(settings.brainHost, settings.brainPort,
-          timeout: const Duration(seconds: 3));
-      final a = s.address;
-      s.destroy();
-      final host = a.type == InternetAddressType.IPv6 ? '[${a.address}]' : a.address;
-      return 'http://$host:$port';
+      final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      final mine = [
+        for (final i in ifs)
+          for (final a in i.addresses)
+            if (!a.isLoopback) (i.name, a)
+      ];
+      if (mine.isEmpty) return null;
+      InternetAddress? pick;
+      pick ??= mine
+              .where((x) => x.$1.startsWith('wlan') || x.$1.startsWith('en'))
+              .map((x) => x.$2)
+              .firstOrNull ??
+          mine.first.$2;
+      return 'http://${pick.address}:$port';
     } catch (_) {
       return null;
     }

@@ -56,26 +56,26 @@
 
 <h2 id="overview">1. 概要・設計スタンス</h2>
 <ul>
-  <li>スマホをロボットの「顔」にしつつ、センサ送信（IMU・GPS・カメラ）と音声インタフェースを担う。</li>
+  <li>スマホをロボットの「顔」にしつつ、センサ送信（IMU・GPS・カメラ）、画像処理（顔・色・ArUco・QR と追従）、音声インタフェースを担う。</li>
   <li>走行・サーボの操作と ESP32 の設定は smabo-web が担当する（アプリには無い）。</li>
   <li><b>ROS ランタイム/ライブラリは未使用。</b>通信は素の WebSocket + JSON のみ。JSON の形を
-      <b>rosbridge v2.0 互換</b>に整形し、smabo-brain（WebSocket 中継）と smabo-brain-ros（rosbridge_suite）のどちらにも接続できる立て付け。</li>
+      <b>rosbridge v2.0 互換</b>に整形する。サーバー（<code>packages/smabo_hub</code>）もアプリの中で動き、ESP32・smabo-web・外部のプログラムはこのスマホにつなぐ。</li>
   <li>ROS 互換の知識は <code>lib/core/wire/ros_compat.dart</code> 一箇所に隔離。転送層
       <code>ws_client.dart</code> (<code>WsClient</code>) は ROS 非依存。</li>
 </ul>
 
-<h2 id="arch">2. 通信構成（brain のみ）</h2>
+<h2 id="arch">2. 通信構成（アプリの中のサーバー）</h2>
 <table>
   <tr><th>エンドポイント</th><th>役割</th><th>送受信</th></tr>
-  <tr><td><b>brain</b><br><span class="muted">ws://smabo-brain.local:9090（既定）</span></td>
-      <td>顔・音声・センサ・カメラのシグナリング</td>
-      <td>送: <code>/imu/data</code>, <code>/gps/fix</code>, <code>/speech/audio</code>, <code>/webrtc/offer</code>, <code>/webrtc/app_ice</code><br>
-          受: <code>/look_at</code>, <code>/expression</code>, <code>/speech/say</code>, <code>/webrtc/answer</code></td></tr>
+  <tr><td><b>サーバー</b><br><span class="muted">ws://127.0.0.1:9090（アプリの中）。外からは smabo-app.local:9090</span></td>
+      <td>顔・音声・センサ・画像処理・カメラのシグナリング・スマホの設定</td>
+      <td>送: <code>/imu/data</code>, <code>/gps/fix</code>, <code>/speech/recognized</code>, <code>/speech/audio</code>, <code>/vision/config</code>, <code>/vision/detections</code>, <code>/vision/markers</code>, <code>/cmd_vel</code>, <code>/servo/command</code>（画像処理の追従）, <code>/webrtc/web_offer</code>, <code>/webrtc/offer</code>, <code>/webrtc/app_ice</code>, <code>/phone/config</code>, <code>/phone/config_url</code>, <code>/hello</code><br>
+          受: <code>/look_at</code>, <code>/expression</code>, <code>/speech/say</code>, <code>/vision/config</code>, <code>/config</code>, <code>/joint_states</code>, <code>/webrtc/preview</code>, <code>/webrtc/web_answer</code>, <code>/webrtc/web_ice</code>, <code>/webrtc/answer</code>, <code>/server/info</code></td></tr>
 </table>
 <ul>
-  <li>送信トピックには送信元 prefix <code>/app</code> を付ける（brain が剥がして再配信）。</li>
-  <li><code>subscribe</code> op は <code>/look_at</code>・<code>/expression</code> について送信する。</li>
-  <li>カメラ映像は WebSocket ではなく <b>WebRTC</b> で brain に送る（シグナリングのみ WebSocket）。</li>
+  <li>送信トピックには送信元 prefix <code>/app</code> を付ける（サーバーが剥がして再配信）。</li>
+  <li>接続のたびに、送るトピックを <code>advertise</code>、受けるトピックを <code>subscribe</code> する（一覧は smabo-protocol から生成した <code>lib/core/wire/protocol.g.dart</code>）。</li>
+  <li>カメラ映像は WebSocket ではなく <b>WebRTC</b> で smabo-web（と、選んだときは外部のプログラム）に送る（シグナリングのみ WebSocket）。</li>
   <li><code>WsClient</code> は自動再接続（バックオフ 0.5→8s）。<code>channel.ready</code> 確定で初めて
       <code>connected</code> 判定 → 接続/切断の通知が正確（フラップ防止）。</li>
   <li>接続/切断時に画面下にスナックバー通知。</li>
@@ -84,15 +84,18 @@
 <h2 id="topics">3. メッセージ・マッピング</h2>
 <table>
   <tr><th>用途</th><th>topic</th><th>型（互換）</th><th>方向</th></tr>
-  <tr><td>視線追従</td><td>/look_at</td><td>geometry_msgs/PoseStamped</td><td>←brain</td></tr>
-  <tr><td>表情切替</td><td>/expression</td><td>std_msgs/String（表情の名前。大文字小文字は区別しない）</td><td>←brain</td></tr>
-  <tr><td>読み上げ要求</td><td>/speech/say</td><td>std_msgs/String</td><td>←brain</td></tr>
-  <tr><td>録音した発話</td><td>/speech/audio</td><td>audio_common_msgs/AudioData（base64 の WAV）</td><td>→brain</td></tr>
-  <tr><td>IMU</td><td>/imu/data</td><td>sensor_msgs/Imu</td><td>→brain</td></tr>
-  <tr><td>GPS</td><td>/gps/fix</td><td>sensor_msgs/NavSatFix</td><td>→brain</td></tr>
-  <tr><td>カメラ（シグナリング）</td><td>/webrtc/offer, /webrtc/app_ice / /webrtc/answer</td><td>JSON（SDP・ICE）</td><td>→brain / ←brain</td></tr>
+  <tr><td>視線追従</td><td>/look_at</td><td>geometry_msgs/PoseStamped</td><td>←server</td></tr>
+  <tr><td>表情切替</td><td>/expression</td><td>std_msgs/String（表情の名前。大文字小文字は区別しない）</td><td>←server</td></tr>
+  <tr><td>読み上げ要求</td><td>/speech/say</td><td>std_msgs/String</td><td>←server</td></tr>
+  <tr><td>認識した文字</td><td>/speech/recognized</td><td>std_msgs/String</td><td>→server</td></tr>
+  <tr><td>録音した発話（「音声データを外部に送る」とき）</td><td>/speech/audio</td><td>audio_common_msgs/AudioData（base64 の WAV）</td><td>→server</td></tr>
+  <tr><td>画像処理の結果</td><td>/vision/detections, /vision/markers</td><td>vision_msgs/Detection2DArray など</td><td>→server</td></tr>
+  <tr><td>IMU</td><td>/imu/data</td><td>sensor_msgs/Imu</td><td>→server</td></tr>
+  <tr><td>GPS</td><td>/gps/fix</td><td>sensor_msgs/NavSatFix</td><td>→server</td></tr>
+  <tr><td>カメラ（smabo-web へのシグナリング）</td><td>/webrtc/web_offer / /webrtc/preview, /webrtc/web_answer, /webrtc/web_ice</td><td>JSON（SDP・ICE）</td><td>→server / ←server</td></tr>
+  <tr><td>カメラ（外部のプログラムへのシグナリング）</td><td>/webrtc/offer, /webrtc/app_ice / /webrtc/answer</td><td>JSON（SDP・ICE）</td><td>→server / ←server</td></tr>
 </table>
-<p class="muted">音声認識の結果（/speech/recognized）は brain から smabo-web へ送られ、アプリには届かない。</p>
+<p class="muted">→server はアプリの中のサーバーに送り、サーバーが smabo-web と、つながっていれば外部のプログラムに配る（外部に送信するデータは設定で選ぶ）。</p>
 
 <h2 id="face">4. 顔（目）</h2>
 <h3>描画（EyePainter）</h3>
@@ -123,23 +126,23 @@
 
 <h2 id="voice">5. 音声</h2>
 <ul>
-  <li>端末内の音声認識（speech_to_text）は<b>ウェイクワードの検出だけ</b>に使う。文字起こし（STT）は brain 側で行う。</li>
+  <li>端末内の音声認識（speech_to_text）で、ウェイクワードを検出し、そのあとの発話を文字にする。</li>
   <li><b>ウェイク照合</b>：ja ロケールでは「smabo」がカタカナ化されるため、
       <span class="pill">smabo</span><span class="pill">sumabo</span><span class="pill">スマボ</span>
       <span class="pill">すまぼ</span><span class="pill">スマホ</span><span class="pill">すまほ</span> のいずれかを含めば検出。</li>
-  <li>検出後は認識を止め、<b>発話を録音</b>（record、16 kHz・モノラル PCM）。無音（RMS 600 以下）が 1.5 秒続いたら終了。</li>
-  <li>録音を WAV にして base64 で <code>/speech/audio</code> へ送信 → brain が STT して <code>/speech/recognized</code> を smabo-web へ配信。</li>
+  <li>検出後の発話を文字にして <code>/speech/recognized</code> へ送信（smabo-web に表示。外部のプログラムにも送れる）。</li>
+  <li>「音声データを外部に送る」を選んだときは、文字にする代わりに<b>発話を録音</b>（record、16 kHz・モノラル PCM）し、WAV を base64 で <code>/speech/audio</code> へ送る。無音（RMS 600 以下）が 1.5 秒続いたら終了（話し始めまでは 5 秒待つ）。録音と音声認識はマイクを同時に使えないため、どちらか一方。</li>
   <li><code>/speech/say</code> 受信で TTS 読み上げ（設定で ON/OFF）・吹き出し表示（設定で ON/OFF）。同じ文の繰り返しは無視できる。</li>
   <li>ON/OFF トグルあり。OFF 時は待受しない。</li>
-  <li>手動フォールバック：顔をシングルタップで即録音開始。</li>
+  <li>手動フォールバック：顔をシングルタップで即音声入力を開始。</li>
 </ul>
 
 <h2 id="sensors">6. センサ送信</h2>
 <table>
   <tr><th>センサ</th><th>内容</th></tr>
-  <tr><td>IMU</td><td>加速度・ジャイロ＋相補フィルタで姿勢推定 → quaternion。<code>sensor_msgs/Imu</code> をレート指定（既定 20 Hz）で送信。</td></tr>
+  <tr><td>IMU</td><td>加速度・ジャイロ＋相補フィルタで姿勢推定 → quaternion。<code>sensor_msgs/Imu</code> をレート指定（既定 100 Hz）で送信。</td></tr>
   <tr><td>GPS</td><td>位置ストリーム → <code>NavSatFix</code>（共分散は水平精度から近似）。権限要求あり。</td></tr>
-  <tr><td>カメラ</td><td>WebRTC（flutter_webrtc）で brain へ送信。解像度 640×480（目安）。<b>フロント/バック選択</b>（既定フロント）。</td></tr>
+  <tr><td>カメラ</td><td>WebRTC（flutter_webrtc）で smabo-web へ送信（選んだときは外部のプログラムにも）。解像度 640×480（目安）。<b>フロント/バック選択</b>（既定フロント）。</td></tr>
 </table>
 <ul>
   <li>各センサは画面下のトグル（Voice / Camera / IMU / GPS）で ON/OFF。設定画面に<b>ライブプレビュー</b>。</li>
@@ -150,12 +153,12 @@
   <li>上部ステータス（接続ドット・音声）／下部センサ・設定ボタン／顔の設定ボタンは
       <b>一定時間後に自動非表示</b>（既定 5 秒、設定で変更可）。<b>ダブルタップで再表示</b>（単発操作で勝手に出ない）。</li>
   <li>設定画面は<b>縦向き</b>（他は横向き）。最上部に<b>目次</b>（クリックでジャンプ）。</li>
-  <li>言語は選択式（TTS/STT ロケール）。UI は英語表記。</li>
+  <li>UI の言語は選択式（自動・English・日本語）。音声認識（既定 ja_JP）と読み上げ（既定 ja-JP）の言語は、それぞれ別の設定。</li>
 </ul>
 
 <p class="muted" style="margin-top:40px; border-top:1px solid var(--line); padding-top:16px;">
   本書は実装の要約です。詳細はソース（<code>lib/state/app_state.dart</code> ほか）と、システム全体の設計書
-  （smabo-smartphone-robot.github.io の <code>docs/architecture/system.md</code>）を参照してください。
+  （smabo-smartphone-robot.github.io の <code>astro/src/content/docs/architecture/design.md</code>）を参照してください。
 </p>
 
 </main>
