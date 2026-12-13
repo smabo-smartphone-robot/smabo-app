@@ -297,6 +297,32 @@ void main() {
       expect(info(await a.drain()).last['ext'], false);
     });
 
+    test('web gets the list of outside programs: address, hello, time', () async {
+      final w = await web(hub);
+      await w.drain(0);
+      final x = await ext(hub);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      var exts = info(await w.drain()).last['exts'] as List;
+      expect(exts, hasLength(1));
+      expect(exts.first['addr'], '127.0.0.1');
+      expect(exts.first['client'], isNull);
+      expect(exts.first['since'], isA<int>());
+      x.send(pub('/ext/hello', {'data': jsonEncode({'protocol': HubTables.version, 'client': 'smabo-ros-bridge', 'version': '0.4.0'})}));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      exts = info(await w.drain()).last['exts'] as List;
+      expect(exts.first['client'], 'smabo-ros-bridge');
+      expect(exts.first['version'], '0.4.0');
+      final x2 = await ext(hub);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(info(await w.drain()).last['exts'], hasLength(2));
+      await x2.close();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(info(await w.drain()).last['exts'], hasLength(1));
+      await x.close();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(info(await w.drain()).last['exts'], isEmpty);
+    });
+
     test('ext gets the text and vision results unless they are withheld', () async {
       final a = await app(hub);
       final x = await ext(hub);
