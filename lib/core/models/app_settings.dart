@@ -163,11 +163,10 @@ class AppSettings {
     int i(String k, int d) => p.getInt('$_kPrefix$k') ?? d;
     bool b(String k, bool d) => p.getBool('$_kPrefix$k') ?? d;
     return AppSettings(
-      // speechToExtension / cameraToExtension: the earlier either-or settings
-      sendText: b('sendText', !b('speechToExtension', false)),
-      sendAudio: b('sendAudio', b('speechToExtension', true)),
+      sendText: b('sendText', true),
+      sendAudio: b('sendAudio', true),
       sendResults: b('sendResults', true),
-      sendVideo: b('sendVideo', b('cameraToExtension', true)),
+      sendVideo: b('sendVideo', true),
       odomEnabled: b('odomEnabled', true),
       sendOdom: b('sendOdom', true),
       sendWheelVel: b('sendWheelVel', true),
@@ -199,15 +198,10 @@ class AppSettings {
             .map((e) =>
                 FaceExpression.fromJson((e as Map).cast<String, dynamic>()))
             .toList();
-        if (list.isNotEmpty) return withUniqueNames(list);
+        if (list.isNotEmpty) return list;
       } catch (_) {}
     }
-    final templates = FaceExpression.templates();
-    final legacy = p.getString('${_kPrefix}faceConfig');
-    if (legacy != null && legacy.isNotEmpty) {
-      templates.first.config = FaceConfig.decode(legacy);
-    }
-    return templates;
+    return FaceExpression.templates();
   }
 
   Future<void> save() async {

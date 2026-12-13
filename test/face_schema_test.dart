@@ -73,13 +73,6 @@ void main() {
     expect(uniqueExpressionName('angry', ['Angry', 'Sad']), 'angry 2');
     expect(uniqueExpressionName('Angry', ['Angry', 'angry 2']), 'Angry 3');
     expect(uniqueExpressionName('  ', []), 'Expression');
-    final list = withUniqueNames([
-      FaceExpression(id: 1, name: 'A', config: FaceConfig()),
-      FaceExpression(id: 2, name: 'a', config: FaceConfig()),
-      FaceExpression(id: 3, name: 'A', config: FaceConfig()),
-    ]);
-    expect([for (final e in list) e.name], ['A', 'a 2', 'A 3']);
-
     final x = FaceExpression(id: 1, name: 'A', config: FaceConfig());
     expect(applyExpressionPatch(x, {'name': 'ANGRY'}, taken: ['Angry']), ['name']);
     expect(x.name, 'A');

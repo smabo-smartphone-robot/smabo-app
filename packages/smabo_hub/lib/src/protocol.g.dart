@@ -2,7 +2,7 @@
 
 /// The server's view of the protocol: who publishes and reads what.
 class HubTables {
-  static const version = 2;
+  static const version = 3;
 
   /// Source prefix of each role (`ext` = a program outside the phone, e.g. smabo-ros).
   static const prefixes = <String, String>{
@@ -17,10 +17,6 @@ class HubTables {
     'web': {
       '/cmd_vel',
       '/servo/command',
-      '/initialpose',
-      '/goal_pose',
-      '/nav/command',
-      '/mode/command',
       '/speech/say',
       '/expression',
       '/look_at',
@@ -47,6 +43,8 @@ class HubTables {
       '/cmd_vel',
       '/servo/command',
       '/hello',
+      '/speech/say/result',
+      '/expression/result',
     },
     'esp32': {
       '/config',
@@ -87,6 +85,8 @@ class HubTables {
       '/config_url',
       '/phone/config',
       '/phone/config_url',
+      '/speech/say/result',
+      '/expression/result',
       '/server/info',
     },
     'app': {
@@ -122,22 +122,29 @@ class HubTables {
       '/speech/audio',
       '/webrtc/offer',
       '/webrtc/app_ice',
+      '/speech/say/result',
+      '/expression/result',
+      '/phone/config',
+      '/vision/config',
       '/server/info',
     },
   };
 
-  /// Topics smabo-web sends for the ROS 2 side only (the server hands them to the extension).
-  static const rosOnly = <String>{
-    '/goal_pose',
-    '/initialpose',
-    '/nav/command',
-    '/mode/command',
-  };
-
-  /// /web topics delivered to smabo-app (not the ESP32).
+  /// /web and /ext topics delivered to smabo-app (not the ESP32).
   static const appTopics = <String>{
     '/expression',
     '/look_at',
     '/speech/say',
   };
+
+  /// Commands from web and app also copied to the extension, as `/observed/<role><topic>` (read only).
+  static const observe = <String>{
+    '/cmd_vel',
+    '/servo/command',
+    '/expression',
+    '/look_at',
+    '/speech/say',
+  };
+
+  static const observedPrefix = '/observed';
 }

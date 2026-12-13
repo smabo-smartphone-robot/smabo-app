@@ -7,8 +7,6 @@ import 'dart:ui' show Color;
 ///   - [heart]   : a heart — the "love" expression.
 ///   - [swirl]   : a static spiral — the "dizzy/ぐるぐる" expression.
 ///   - [squeeze] : ">" (left) / "<" (right) — the squeezed "><" expression.
-/// (Saves from older versions may name a removed `image` shape; it loads as
-/// [round].)
 enum EyeShape { round, arc, heart, swirl, squeeze }
 
 /// The complete appearance of ONE eye: its [shape], the eyelid morph
@@ -218,28 +216,8 @@ class FaceConfig {
       };
 
   factory FaceConfig.fromJson(Map<String, dynamic> j) {
-    // Legacy shared appearance (pre per-eye) used as a fallback so old saves
-    // migrate: the old top-level colours/sizes seed each eye, while any
-    // per-eye keys present override them.
-    final legacy = <String, dynamic>{
-      if (j['sclera'] != null) 'scleraColor': j['sclera'],
-      if (j['iris'] != null) 'irisColor': j['iris'],
-      if (j['pupil'] != null) 'pupilColor': j['pupil'],
-      if (j['hl'] != null) 'highlightColor': j['hl'],
-      if (j['scleraScale'] != null) 'scleraScale': j['scleraScale'],
-      if (j['irisFrac'] != null) 'irisFrac': j['irisFrac'],
-      if (j['pupilFrac'] != null) 'pupilFrac': j['pupilFrac'],
-      if (j['hlVisible'] != null) 'highlightVisible': j['hlVisible'],
-      if (j['hlFrac'] != null) 'highlightFrac': j['hlFrac'],
-      if (j['hlX'] != null) 'highlightX': j['hlX'],
-      if (j['hlY'] != null) 'highlightY': j['hlY'],
-    };
-
-    EyeAppearance eye(Object? raw) {
-      final m = <String, dynamic>{...legacy};
-      if (raw is Map) m.addAll(raw.cast<String, dynamic>());
-      return EyeAppearance.fromJson(m);
-    }
+    EyeAppearance eye(Object? raw) =>
+        EyeAppearance.fromJson(raw is Map ? raw.cast<String, dynamic>() : const {});
 
     final left = eye(j['leftEye']);
     return FaceConfig(

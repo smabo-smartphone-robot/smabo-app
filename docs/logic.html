@@ -85,8 +85,8 @@
 <table>
   <tr><th>用途</th><th>topic</th><th>型（互換）</th><th>方向</th></tr>
   <tr><td>視線追従</td><td>/look_at</td><td>geometry_msgs/PoseStamped</td><td>←server</td></tr>
-  <tr><td>表情切替</td><td>/expression</td><td>std_msgs/String（表情の名前。大文字小文字は区別しない）</td><td>←server</td></tr>
-  <tr><td>読み上げ要求</td><td>/speech/say</td><td>std_msgs/String</td><td>←server</td></tr>
+  <tr><td>表情切替</td><td>/expression</td><td>std_msgs/String（JSON {"id", "name"}。名前の大文字小文字は区別しない。結果は /expression/result）</td><td>←server</td></tr>
+  <tr><td>読み上げ要求</td><td>/speech/say</td><td>std_msgs/String（JSON {"id", "text"}。結果は /speech/say/result）</td><td>←server</td></tr>
   <tr><td>認識した文字</td><td>/speech/recognized</td><td>std_msgs/String</td><td>→server</td></tr>
   <tr><td>録音した発話（「音声データを外部に送る」とき）</td><td>/speech/audio</td><td>audio_common_msgs/AudioData（base64 の WAV）</td><td>→server</td></tr>
   <tr><td>画像処理の結果</td><td>/vision/detections, /vision/markers</td><td>vision_msgs/Detection2DArray など</td><td>→server</td></tr>

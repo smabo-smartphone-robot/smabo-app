@@ -44,11 +44,11 @@ flowchart LR
 | 機能 | 説明 |
 |------|------|
 | **サーバー** | ESP32・smabo-web・外部のプログラムがつなぐ WebSocket（`:9090`、rosbridge v2.0 互換）。smabo-web の画面も同じポートで配る。`smabo-app.local` という名前で見つかる（mDNS）。スリープするとサーバーも止まるので、アプリを前面に出している間は画面を消さない |
-| **顔表示** | カスタマイズ可能な2Dアニメーション顔（表情・色・形・まぶた・回転）。`/expression`（String、表情の名前）で表情、`/look_at`（PoseStamped）で視線を切替 |
+| **顔表示** | カスタマイズ可能な2Dアニメーション顔（表情・色・形・まぶた・回転）。`/expression`（id と表情の名前の JSON。結果は `/expression/result`）で表情、`/look_at`（PoseStamped）で視線を切替 |
 | **センサ送信** | IMU（`/imu/data`）・GPS（`/gps/fix`）を送信 |
 | **カメラ映像** | WebRTC で smabo-web へ映像を送信。画像処理（顔・色・ArUco・QR）もスマホで行い、結果を `/vision/detections`・`/vision/markers` で送る |
 | **音声入力** | ウェイクワード「smabo」（または画面タップ）のあとの発話をスマホで文字にして `/speech/recognized` で送る |
-| **発話** | `/speech/say`（String）を受信して TTS で読み上げ、吹き出しを表示 |
+| **発話** | `/speech/say`（id と文章の JSON）を受信して TTS で読み上げ、吹き出しを表示。結果（話し終えた・話さなかったなど）を `/speech/say/result` に返す |
 | **オドメトリ** | ESP32 の車輪の速さ（`/wheel_vel`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
 | **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データ・オドメトリ・車輪の速さのうち、設定で選んだものを送る。スマホで処理した結果の代わりに元のデータ（音声・映像・車輪の速さ）を送れば、外部のプログラムが自分で処理できる |
 
@@ -93,7 +93,7 @@ ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホ
 
 送信するトピックには送信元 prefix `/app` が付きます（サーバーが剥がして再配信）。
 
-- 送信: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
+- 送信: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/expression/result`
 - 受信: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
 - 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
 
@@ -144,7 +144,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 #### 表情は名前で選ぶ
 
-表情は**名前**で指定します（`/expression` の `std_msgs/String`、設定の `face.expression`）。名前は大文字小文字と前後の空白を区別せずに照らし合わせ、同じ名前は付けられません（追加・複製では「Angry (copy) 2」のように番号が付きます）。知らない名前が届いたときは表示を変えず、ログに残します。番号（id）はアプリの中だけで使い、画面には出さず変更もできません（下の `/face/expressions/<id>` の URL でだけ使います）。表情の名前を変えたら、その名前で呼んでいる外部のプログラムなども合わせて直してください。
+表情は**名前**で指定します（`/expression` の JSON の `name`、設定の `face.expression`）。名前は大文字小文字と前後の空白を区別せずに照らし合わせ、同じ名前は付けられません（追加・複製では「Angry (copy) 2」のように番号が付きます）。知らない名前が届いたときは表示を変えず、ログに残します。番号（id）はアプリの中だけで使い、画面には出さず変更もできません（下の `/face/expressions/<id>` の URL でだけ使います）。表情の名前を変えたら、その名前で呼んでいる外部のプログラムなども合わせて直してください。
 
 #### 表情（`/face/...`）
 
