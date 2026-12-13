@@ -102,9 +102,14 @@ String? roleOfFrame(Map<String, dynamic> frame) {
 
 /// One open WebSocket.
 class Conn {
-  Conn(this.ws, this.remote);
+  Conn(this.ws, String remote) : remote = remote.startsWith('::ffff:') ? remote.substring(7) : remote;
   final WebSocket ws;
+
+  /// The peer's address as the hub sees it (an IPv4-mapped IPv6 address is shown as IPv4).
   final String remote;
+
+  /// When it connected (UNIX seconds).
+  final int since = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   String? role;
   Hello? hello;
   String name = '';
@@ -251,6 +256,16 @@ class Hub {
           'server': hubName,
           'version': version,
           'ext': extConnected,
+          // the outside programs: where they connect from, what they said in /hello
+          'exts': [
+            for (final c in _byRole['ext']!)
+              {
+                'addr': c.remote,
+                'client': c.hello?.client,
+                'version': c.hello?.version,
+                'since': c.since,
+              }
+          ],
           'in_app': inApp,
         })
       });
@@ -311,9 +326,9 @@ class Hub {
     }
     _notifyWeb(role, 'disconnected');
     if (role == 'app' && count('app') == 0) _visionConfigFrame = null;
-    if (role == 'ext' && !extConnected) {
-      _sendRole('web', _infoFrame());
-      _sendRole('app', _infoFrame());
+    if (role == 'ext') {
+      _sendRole('web', _infoFrame()); // the list of outside programs
+      if (!extConnected) _sendRole('app', _infoFrame());
     }
   }
 
@@ -370,6 +385,7 @@ class Hub {
           'the hub speaks ${HubTables.version}, so some features may not work');
     }
     c.send(_infoFrame());
+    if (c.role == 'ext') _sendRole('web', _infoFrame()); // its name in the list
     if (c.role != 'web') _sendRole('web', h.notice(c.role!));
   }
 
