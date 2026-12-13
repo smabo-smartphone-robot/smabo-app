@@ -11,6 +11,8 @@ class TtsService {
     await _tts.setSpeechRate(0.5);
     await _tts.setVolume(1.0);
     await _tts.setPitch(1.0);
+    // speak() then returns when the utterance ends (for /speech/say/result)
+    await _tts.awaitSpeakCompletion(true);
     _ready = true;
   }
 
@@ -18,11 +20,14 @@ class TtsService {
     await _tts.setLanguage(language);
   }
 
-  /// Speak [text]. Interrupts any current utterance.
-  Future<void> speak(String text) async {
-    if (!_ready || text.trim().isEmpty) return;
+  /// Speak [text]. Interrupts any current utterance. Completes when it has
+  /// been read to the end (true), or could not be read or was stopped (false;
+  /// Android reports a stop, iOS leaves a stopped utterance's future open).
+  Future<bool> speak(String text) async {
+    if (!_ready || text.trim().isEmpty) return false;
     await _tts.stop();
-    await _tts.speak(text);
+    final r = await _tts.speak(text);
+    return r == 1;
   }
 
   Future<void> stop() => _tts.stop();

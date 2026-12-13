@@ -19,10 +19,4 @@ void main() {
     final l = await AppSettings.load();
     expect((l.sendText, l.sendAudio, l.sendResults, l.sendVideo), (true, true, true, true));
   });
-
-  test('the earlier either-or speech setting carries over', () async {
-    SharedPreferences.setMockInitialValues({'flutter.smabo.speechToExtension': true});
-    final l = await AppSettings.load();
-    expect((l.sendText, l.sendAudio), (false, true));
-  });
 }

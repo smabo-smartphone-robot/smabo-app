@@ -101,7 +101,7 @@ void main() {
     expect(hub.count('web'), 0);
   });
 
-  test('navigation topics are dropped without an extension', () async {
+  test('topics not in web\'s table are dropped', () async {
     final e = await esp32(hub);
     final w = await web(hub);
     await w.drain(50);
@@ -213,12 +213,12 @@ void main() {
       e.send(pub('/esp32/scan', {'ranges': [1.0]}));
       e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       a.send(pub('/app/imu/data', {'x': 1}));
-      w.send(pub('/web/goal_pose', {'pose': {}}));
+      w.send(pub('/web/nav/command', {'data': '{"op": "stop"}'}));
       w.send(pub('/web/vision/config', {'data': '{}'}));
       final got = topics(await x.drain());
       expect(got, containsAll(['/scan', '/wheel_vel', '/odom', '/imu/data']));
       // the Nav tab talks to the PC's rosbridge itself; nothing comes through the hub
-      expect(got, isNot(contains('/goal_pose')));
+      expect(got, isNot(contains('/nav/command')));
       expect(got, isNot(contains('/vision/config')));
 
       await e.drain(0);
@@ -229,6 +229,60 @@ void main() {
       expect(topics(await e.drain()), ['/cmd_vel']);
       expect(topics(await a.drain()), ['/look_at']);
       expect(topics(await w.drain()), contains('/map'));
+    });
+
+    test('commands reach the app; results reach web and ext', () async {
+      final a = await app(hub);
+      final w = await web(hub);
+      final x = await ext(hub);
+      final e = await esp32(hub);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      for (final c in [a, w, x, e]) {
+        await c.drain(0);
+      }
+      x.send(pub('/ext/speech/say', {'data': '{"id":"r1","text":"hi"}'}));
+      w.send(pub('/web/expression', {'data': '{"id":"w1","name":"happy"}'}));
+      expect(topics(await a.drain()), ['/speech/say', '/expression']);
+      expect(topics(await e.drain()), isEmpty);
+
+      a.send(pub('/app/speech/say/result', {'data': '{"id":"r1","status":"succeeded"}'}));
+      a.send(pub('/app/expression/result', {'data': '{"id":"w1","status":"succeeded"}'}));
+      a.send(pub('/app/phone/config', {'data': '{}'}));
+      a.send(pub('/app/vision/config', {'data': '{}'}));
+      expect(topics(await w.drain()),
+          containsAll(['/speech/say/result', '/expression/result', '/phone/config', '/vision/config']));
+      expect(topics(await x.drain()),
+          containsAll(['/speech/say/result', '/expression/result', '/phone/config', '/vision/config']));
+    });
+
+    test("ext sees copies of web's and app's commands under /observed", () async {
+      final a = await app(hub);
+      final w = await web(hub);
+      final e = await esp32(hub);
+      final x = await ext(hub);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await x.drain(0);
+      w.send(pub('/web/cmd_vel', twist));
+      w.send(pub('/web/speech/say', {'data': 'hi'}));
+      w.send(pub('/web/ping', {'data': '1'})); // not a command
+      a.send(pub('/app/servo/command', {'joint_names': [], 'points': []}));
+      final got = await x.drain();
+      expect(topics(got), ['/observed/web/cmd_vel', '/observed/web/speech/say', '/observed/app/servo/command']);
+      expect(got.first['msg'], twist);
+      // the robot still gets them as before
+      expect(topics(await e.drain()), containsAll(['/cmd_vel', '/servo/command']));
+      expect(topics(await a.drain()), contains('/speech/say'));
+    });
+
+    test("a browser without control is not copied to ext", () async {
+      final w1 = await web(hub);
+      final w2 = await web(hub);
+      final x = await ext(hub);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      w1.send(pub('/web/cmd_vel', twist)); // w1 takes control
+      await x.drain();
+      w2.send(pub('/web/cmd_vel', twist));
+      expect(topics(await x.drain()), isEmpty);
     });
 
     test('smabo-app hears when an outside program comes and goes', () async {

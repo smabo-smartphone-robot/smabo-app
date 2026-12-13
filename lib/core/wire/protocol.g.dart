@@ -2,7 +2,7 @@
 
 /// smabo-app's side of the protocol (see ros_compat.dart).
 class ProtocolTables {
-  static const version = 2;
+  static const version = 3;
   static const sourcePrefix = '/app';
 
   /// Canonical topics the app publishes (sent as `/app<topic>`), with types.
@@ -22,6 +22,8 @@ class ProtocolTables {
     '/cmd_vel': 'geometry_msgs/msg/Twist',
     '/servo/command': 'trajectory_msgs/msg/JointTrajectory',
     '/hello': 'std_msgs/msg/String',
+    '/speech/say/result': 'std_msgs/msg/String',
+    '/expression/result': 'std_msgs/msg/String',
   };
 
   /// Canonical topics the app reads, with types.

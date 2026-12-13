@@ -11,6 +11,7 @@ import '../core/models/face_config.dart';
 import '../core/models/face_expression.dart';
 import '../core/models/face_schema.dart';
 import '../core/models/phone_config.dart';
+import '../core/wire/commands.dart';
 import '../core/wire/ros_compat.dart';
 import '../core/wire/ws_client.dart';
 import '../services/config_server.dart';
@@ -245,7 +246,10 @@ class AppState extends ChangeNotifier {
   Future<void> toggleTts(bool on) async {
     settings.ttsEnabled = on;
     await _saveSettings();
-    if (!on) await tts.stop();
+    if (!on) {
+      await tts.stop();
+      _abortSayGoal();
+    }
     notifyListeners();
   }
 
@@ -320,8 +324,8 @@ class AppState extends ChangeNotifier {
         _applyLookAt(m.msg);
         break;
       case RosTopics.speechSay:
-        final text = RosMessages.parseString(m.msg);
-        if (text != null) _say(text);
+        final goal = CommandGoal.parse(m.msg);
+        if (goal != null) _sayWithResult(goal.text('text'), goal.id);
         break;
       case '/vision/config':
         vision.handleConfig(m.msg);
@@ -333,14 +337,8 @@ class AppState extends ChangeNotifier {
         vision.handleJointStates(m.msg);
         break;
       case RosTopics.faceExpression:
-        final name = RosMessages.parseString(m.msg);
-        if (name != null && name.trim().isNotEmpty) {
-          if (settings.expressionByName(name) != null) {
-            setActiveExpressionByName(name);
-          } else {
-            _addLog('⚠️ Unknown expression: "$name" (ignored)');
-          }
-        }
+        final goal = CommandGoal.parse(m.msg);
+        if (goal != null) _setExpressionWithResult(goal.text('name'), goal.id);
         break;
       case '/webrtc/answer':
         webrtc.handleAnswer(m.msg);
@@ -377,15 +375,75 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// `/speech/say` (or vision's `speak`): TTS and the speech bubble.
-  void _say(String text) {
-    if (text.trim().isEmpty) return;
+  /// Vision's `speak`: TTS and the speech bubble, with no result.
+  void _say(String text) => _sayWithResult(text, null);
+
+  /// The `/speech/say` goal being read aloud (its result is still to come).
+  String? _sayGoalId;
+
+  /// TTS and the speech bubble; with a goal [id], the result goes to
+  /// `/speech/say/result` (see commands.dart).
+  void _sayWithResult(String text, String? id) {
+    void result(String goal, String status, [String? reason]) =>
+        _publishToServer(CommandTopics.sayResult, commandResult(goal, status, reason));
     // Drop a string identical to the previous one when enabled (e.g. a
     // vision source repeating the same AR/QR text every frame).
-    if (settings.ignoreRepeatedSpeech && text == _lastSpokenText) return;
+    final rejected = sayRejection(text,
+        ttsEnabled: settings.ttsEnabled,
+        ignoreRepeated: settings.ignoreRepeatedSpeech,
+        lastText: _lastSpokenText);
+    if (rejected == CommandReason.empty || rejected == CommandReason.repeated) {
+      if (id != null) result(id, CommandStatus.rejected, rejected);
+      return;
+    }
     _lastSpokenText = text;
-    if (settings.ttsEnabled) tts.speak(text);
     if (settings.speechBubbleEnabled) _showBubble(text);
+    if (rejected != null) {
+      if (id != null) result(id, CommandStatus.rejected, rejected); // TTS is off
+      return;
+    }
+    // A new utterance interrupts the current one.
+    final previous = _sayGoalId;
+    if (previous != null) result(previous, CommandStatus.aborted, CommandReason.preempted);
+    _sayGoalId = id;
+    if (id != null) result(id, CommandStatus.accepted);
+    tts.speak(text).then((finished) {
+      if (id != null && _sayGoalId == id) {
+        _sayGoalId = null;
+        finished
+            ? result(id, CommandStatus.succeeded)
+            : result(id, CommandStatus.aborted, CommandReason.stopped);
+      }
+    });
+  }
+
+  /// TTS was stopped (turned off): the utterance being read is not finished.
+  void _abortSayGoal() {
+    final id = _sayGoalId;
+    if (id == null) return;
+    _sayGoalId = null;
+    _publishToServer(CommandTopics.sayResult,
+        commandResult(id, CommandStatus.aborted, CommandReason.stopped));
+  }
+
+  /// `/expression`: switch the face; the result goes to `/expression/result`.
+  void _setExpressionWithResult(String name, String? id) {
+    void result(String status, [String? reason]) {
+      if (id != null) {
+        _publishToServer(CommandTopics.expressionResult, commandResult(id, status, reason));
+      }
+    }
+    if (name.trim().isEmpty) {
+      result(CommandStatus.rejected, CommandReason.empty);
+      return;
+    }
+    if (settings.expressionByName(name) == null) {
+      _addLog('⚠️ Unknown expression: "$name" (ignored)');
+      result(CommandStatus.rejected, CommandReason.unknownName);
+      return;
+    }
+    setActiveExpressionByName(name);
+    result(CommandStatus.succeeded);
   }
 
   /// Whether a program outside the phone (an extension, e.g. smabo-ros) is

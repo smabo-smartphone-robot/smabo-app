@@ -42,11 +42,11 @@ flowchart LR
 | Feature | Description |
 |---------|-------------|
 | **Server** | The WebSocket (`:9090`, rosbridge v2.0 compatible) that the ESP32, smabo-web and programs outside the phone connect to. smabo-web's pages are served on the same port. Found as `smabo-app.local` (mDNS). The server stops when the phone sleeps, so the screen stays on while the app is in front |
-| **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/expression` (String, the expression's name) switches the expression; `/look_at` (PoseStamped) moves the gaze |
+| **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/expression` (JSON with an id and the expression's name; the result on `/expression/result`) switches the expression; `/look_at` (PoseStamped) moves the gaze |
 | **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) |
 | **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
 | **Voice input** | After the wake word "smabo" (or tapping the screen), the phone turns what is said into text and sends it on `/speech/recognized` |
-| **Speech** | Receives `/speech/say` (String), reads it aloud with TTS and shows a speech bubble |
+| **Speech** | Receives `/speech/say` (JSON with an id and the text), reads it aloud with TTS and shows a speech bubble. The result (finished, not spoken …) goes to `/speech/say/result` |
 | **Odometry** | Works out the pose and heading from the ESP32's wheel speeds (`/wheel_vel`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
 | **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry, wheel speeds. Sending the raw data (audio, video, wheel speeds) instead of the phone's results lets the program outside process it itself |
 
@@ -91,7 +91,7 @@ The ESP32, smabo-web and programs outside the phone connect to the same server a
 
 Topics it sends carry the source prefix `/app` (the server strips it and re-broadcasts).
 
-- Sends: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`
+- Sends: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/expression/result`
 - Receives: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
 - On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
 
@@ -142,7 +142,7 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 
 #### Expressions are chosen by name
 
-Expressions are given by **name** (`std_msgs/String` on `/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update programs outside the phone and anything else that calls it by that name.
+Expressions are given by **name** (`name` in the JSON on `/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update programs outside the phone and anything else that calls it by that name.
 
 #### Expressions (`/face/...`)
 

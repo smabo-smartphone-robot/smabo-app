@@ -1,7 +1,6 @@
 /// The smabo hub: the one WebSocket server everything connects to.
 ///
-/// It speaks the same rosbridge v2.0 subset as the earlier Python server
-/// (port of its server.py), so smabo-web and smabo-esp32 connect to it unchanged:
+/// It speaks a rosbridge v2.0 subset:
 ///
 ///   1. connect to `ws://<hub>:9090/` (no pairing: anyone on the LAN may connect)
 ///   2. advertise / subscribe, then publish with the source prefix
@@ -9,20 +8,27 @@
 ///      canonical topic by role (below)
 ///   3. `/hello` once; the hub answers on `/server/info`
 ///
-/// Routing (what the PC server did, plus the extension):
+/// Routing:
 ///   web   → /cmd_vel, /servo/command (one browser at a time, control.dart) and
-///           anything else → esp32; /expression, /look_at, /speech/say and the
-///           camera preview signalling (/webrtc/preview, web_answer, web_ice) and
-///           /vision/config → app; the navigation topics are dropped (the Nav tab
-///           talks to smabo-ros's rosbridge on the PC)
+///           /ping → esp32; /expression, /look_at, /speech/say and the camera
+///           preview signalling (/webrtc/preview, web_answer, web_ice) and
+///           /vision/config → app; a topic not in web's table is dropped (the
+///           Nav tab sends its commands to smabo-ros's rosbridge on the PC)
 ///   app   → /cmd_vel, /servo/command (image-processing tracking) → esp32;
 ///           /webrtc/offer, /webrtc/app_ice, /speech/audio → ext; the rest → web
 ///           (and to ext when it reads the topic)
 ///   esp32 → /wheel_vel is integrated into /odom (unless [Hub.odomEnabled] is off);
 ///           everything → web (and ext);
 ///           /config and /joint_states also → app (the tracking needs the joints)
-///   ext   → /cmd_vel, /servo/command → esp32; /expression, /look_at,
-///           /speech/say, /webrtc/answer → app; the rest → web
+///   ext   → /cmd_vel, /servo/command → esp32 (not held by the browsers'
+///           control); /expression, /look_at, /speech/say and /webrtc/answer
+///           → app; the rest → web
+///
+/// Commands with a result (protocol.json `commands`): a command
+/// (`/speech/say` …, from web or ext) goes to its handler (app), which
+/// answers on the result topic with the same id; the result reaches web and ext.
+/// Commands web and app send (HubTables.observe) are also copied to ext as
+/// `/observed/web/cmd_vel` …, so a ROS 2 program can see everything.
 ///
 /// Image processing runs in smabo-app. `ext` is smabo-ros's smabo_ros_bridge
 /// connecting as a client for what needs ROS 2 (Nav2, MoveIt 2). Without it
@@ -244,8 +250,6 @@ class Hub {
           'protocol': HubTables.version,
           'server': hubName,
           'version': version,
-          'relay': true,
-          'control': true,
           'ext': extConnected,
           'in_app': inApp,
         })
@@ -380,12 +384,22 @@ class Hub {
     }
   }
 
+  /// A copy of a command [role] sent, to ext as `/observed/<role prefix><topic>`
+  /// (read only: the bridge shows it in ROS without obeying it).
+  void _observe(String role, String topic, Map<String, dynamic> frame) {
+    if (!HubTables.observe.contains(topic) || _byRole['ext']!.isEmpty) return;
+    final copy = {...frame, 'topic': '${HubTables.observedPrefix}${HubTables.prefixes[role]}$topic'};
+    _sendRole('ext', jsonEncode(copy));
+  }
+
   void _fromWeb(Conn c, String topic, Map<String, dynamic> frame) {
+    if (!HubTables.publish['web']!.contains(topic)) return;
     if (controlTopics.contains(topic) && !isStop(frame)) {
       final (allowed, changed) = control.allow(c, c.name);
       if (changed) _controlChanged(stop: false); // nobody was driving
       if (!allowed) return; // another browser drives
     }
+    _observe('web', topic, frame);
     final text = jsonEncode(frame);
     if (_webToApp.contains(topic)) {
       if (topic == '/webrtc/preview') {
@@ -396,10 +410,6 @@ class Hub {
         }
       }
       _sendRole('app', text);
-    } else if (HubTables.rosOnly.contains(topic)) {
-      // Navigation lives in smabo-ros; smabo-web's Nav tab sends these to the
-      // PC's rosbridge itself, so here they only pass when the bridge asks.
-      _alsoExt(topic, text);
     } else if (HubTables.appTopics.contains(topic)) {
       _sendRole('app', text);
     } else {
@@ -417,6 +427,7 @@ class Hub {
       // tracking a face or a marker: like smabo-app's vision, not held by
       // the browsers' control
       _sendRole('esp32', text);
+      _observe('app', topic, frame);
       return;
     }
     if (topic == '/vision/config') _visionConfigFrame = text;

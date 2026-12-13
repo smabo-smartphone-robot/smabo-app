@@ -25,8 +25,8 @@ import 'protocol.g.dart';
 ///   - [speechRecognized] is published (the text recognised on the phone), or
 ///     [speechAudio] (the recorded utterance, when the audio is chosen to be
 ///     sent outside, for speech recognition there).
-///   - [speechSay] is received (text to read aloud, std_msgs/String shape).
-///   - [faceExpression] is received (expression name, std_msgs/String shape).
+///   - [speechSay] is received (text to read aloud) and [faceExpression]
+///     (an expression name): commands with a result, see commands.dart.
 ///   - [imu] / [gps] are published (sensors). The camera is streamed over
 ///     WebRTC (see services/webrtc_service.dart), not as a ROS topic here.
 class RosTopics {
@@ -41,7 +41,7 @@ class RosTopics {
   static const speechAudio = '/speech/audio';
 
   /// The facial expression to show, by name (ignoring case), received from
-  /// the server (std_msgs/String shape: `{data: "Angry"}`).
+  /// the server (std_msgs/String: `{data: '{"id": "1", "name": "Angry"}'}`).
   static const faceExpression = '/expression';
 
   // --- server: sensors ---
@@ -140,16 +140,6 @@ Map<String, dynamic> rosHeader(String frameId, {DateTime? stamp}) {
 /// Every method maps directly onto standard ROS message definitions, so the
 /// output is interoperable with `rosbridge_suite`.
 class RosMessages {
-  // ---------------------------------------------------------------------- //
-  // std_msgs/String  ← /speech/say  (text to read aloud, in)
-  //                  ← /expression  (expression name, in)
-  // ---------------------------------------------------------------------- //
-  /// Extract the text from a std_msgs/String (`/speech/say`, `/expression`).
-  static String? parseString(Map<String, dynamic> msg) {
-    final d = msg['data'];
-    return d is String ? d : null;
-  }
-
   // ---------------------------------------------------------------------- //
   // geometry_msgs/PoseStamped (or Pose) ← /look_at  (eye-follow target)
   // ---------------------------------------------------------------------- //
