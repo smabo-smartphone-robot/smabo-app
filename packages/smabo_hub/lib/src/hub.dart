@@ -228,7 +228,7 @@ class Hub {
         final frame = decoded.cast<String, dynamic>();
         final op = frame['op'];
         if (c.role == null) {
-          // frames before the role is known (roslibjs call_service …) are dropped
+          // frames before the role is known (e.g. a rosbridge client's call_service) are dropped
           final role = roleOfFrame(frame);
           if (role == null) continue;
           c.role = role;
