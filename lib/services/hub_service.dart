@@ -32,16 +32,13 @@ class HubService {
 
   bool get running => _hub != null;
 
-  /// Called when smabo-web changes the LLM settings (the mic follows [llmStt]).
-  void Function()? onLlmChanged;
-  StreamSubscription<void>? _llmSub;
+  /// Called when smabo-web changes the LLM or speech recognition settings (the
+  /// mic follows [speechSource]).
+  void Function()? onSettingsChanged;
+  final List<StreamSubscription<void>> _settingsSubs = [];
 
-  /// Where the conversation host takes speech from while it is on (phone,
-  /// api, extension; see the hub's `sttSources`); phone while it is off.
-  String get llmStt {
-    final c = _hub?.llm.config;
-    return c != null && c.enabled ? c.stt : 'phone';
-  }
+  /// Where speech becomes text (phone, api, extension: the hub's `speechSources`).
+  String get speechSource => _hub?.speech.config.source ?? 'phone';
 
   /// Whether the LLM answers what the phone hears.
   bool get llmEnabled => _hub?.llm.config.enabled ?? false;
@@ -87,9 +84,11 @@ class HubService {
     }
     webBundled = web != null;
     final hub = Hub(web: web, inApp: true, log: (m) => _log('hub: $m'))..onClientsChanged = onChange;
-    // the LLM settings (smabo-web's Config tab) are kept with the app's
+    // the LLM and speech recognition settings (smabo-web's Config tab) are kept with the app's
     await hub.llm.useStore(PrefsLlmConfigStore(log: _log));
-    _llmSub = hub.llm.changes.listen((_) => onLlmChanged?.call());
+    for (final changes in [hub.llm.changes, hub.speech.changes]) {
+      _settingsSubs.add(changes.listen((_) => onSettingsChanged?.call()));
+    }
     try {
       await hub.start(address: InternetAddress.anyIPv4.address, port: AppSettings.hubPort);
       _hub = hub
@@ -113,8 +112,10 @@ class HubService {
   Future<void> stop() async {
     _mdns?.stop();
     _mdns = null;
-    await _llmSub?.cancel();
-    _llmSub = null;
+    for (final s in _settingsSubs) {
+      await s.cancel();
+    }
+    _settingsSubs.clear();
     await _hub?.stop();
     _hub = null;
   }
@@ -154,7 +155,7 @@ class DeviceSecretStore implements SecretStore {
       value.isEmpty ? _s.delete(key: key) : _s.write(key: key, value: value);
 }
 
-/// The hub's LLM settings: the API keys in [secrets], the rest in the app's
+/// The hub's LLM and speech recognition settings: the API keys in [secrets], the rest in the app's
 /// preferences (one JSON string). Keys an earlier version left in the
 /// preferences are moved over when read.
 class PrefsLlmConfigStore implements LlmConfigStore {

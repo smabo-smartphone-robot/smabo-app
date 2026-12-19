@@ -110,7 +110,7 @@ void main() {
   });
 
   test('the LLM\'s drive ends when the base leaves, also with another device there', () async {
-    hub.llm.config.allowMotion = true;
+    hub.llm.tools.permissions.allowMotion = true;
     final e = await esp32(hub), base = await esp32(hub);
     e.send(said('/esp32/config', config(drive: false)));
     base.send(said('/esp32/base', {'on': true, 'measured': false}));

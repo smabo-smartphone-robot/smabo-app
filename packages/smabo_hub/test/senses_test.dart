@@ -225,7 +225,7 @@ void main() {
       final a = await app(hub);
       a.send(pub('/app/vision/config', {'data': jsonEncode(vision('aruco', enabled: false))}));
       await a.drain();
-      hub.llm.config.allowCamera = true;
+      hub.llm.tools.permissions.allowCamera = true;
       expect(await names(), isNot(contains(SenseTools.findings)));
       expect((await call(SenseTools.findings)).reason, ToolReason.visionOff);
       a.send(pub('/app/vision/config', {'data': jsonEncode(vision('aruco'))}));
@@ -235,10 +235,10 @@ void main() {
       expect((await call(SenseTools.findings)).text, contains('"marker_id":"5"'));
       final offered = await hub.llm.tools.list();
       expect(hub.llm.config.promptFor(offered), contains(LlmConfig.cameraRules['ja']!));
-      hub.llm.config.allowCamera = false;
+      hub.llm.tools.permissions.allowCamera = false;
       expect(await names(), isNot(contains(SenseTools.findings)));
       expect((await call(SenseTools.findings)).reason, ToolReason.cameraNotAllowed);
-      hub.llm.config.allowCamera = true;
+      hub.llm.tools.permissions.allowCamera = true;
       await a.close();
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect((await call(SenseTools.findings)).reason, ToolReason.appNotConnected);
@@ -255,9 +255,9 @@ void main() {
       expect(await names(), allOf(contains(SenseTools.posture), isNot(contains(SenseTools.location))));
       expect((await call(SenseTools.posture)).text, contains('"upper_edge":"top"'));
       expect((await call(SenseTools.location)).reason, ToolReason.locationNotAllowed);
-      expect(await hub.llm.change({'allow_location': 'yes'}), isNotNull);
-      expect(await hub.llm.change({'allow_location': true}), isNull);
-      expect(hub.llm.config.toJson()['allow_location'], isTrue);
+      expect(await hub.llm.changePermissions({'allow_location': 'yes'}), isNotNull);
+      expect(await hub.llm.changePermissions({'allow_location': true}), isNull);
+      expect(hub.llm.tools.permissions.toJson()['allow_location'], isTrue);
       expect(await names(), contains(SenseTools.location));
       expect((await call(SenseTools.location)).text, contains('"latitude":35.0'));
       await a.close();

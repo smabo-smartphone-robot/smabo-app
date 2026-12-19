@@ -47,15 +47,16 @@
 /// the robot still drives, talks, sees and streams its camera.
 ///
 /// LLM (llm/): the tool layer every tool call goes through, the conversation
-/// host (when it is turned on) that answers speech from the source chosen in
-/// its settings (the phone's `/speech/recognized`, an extension's, or the
-/// phone's recording `/speech/audio` sent to a transcription API) and text
+/// host (when it is turned on) that answers what was said to the robot
+/// (recognised where speech_input.dart says: on the phone, by a transcription
+/// API or by an extension; the LLM off changes nothing there) and text
 /// (`/llm/input`, `POST /llm/chat`), sending each answer as `/llm/reply`; the
 /// MCP server for LLM hosts outside, and the tools extensions register on
 /// `/tools`.
 ///
 /// HTTP on the same port: the device relay (gateway.dart), the MCP server
-/// (`/mcp`), the LLM settings (`/llm/...`) and, when [Hub.web] is set,
+/// (`/mcp`), the settings of speech recognition (`/speech/config`), the tools
+/// (`/tools/config`) and the LLM (`/llm/...`) and, when [Hub.web] is set,
 /// smabo-web's built files.
 library;
 
@@ -73,6 +74,7 @@ import 'llm/agent.dart';
 import 'llm/llm_service.dart';
 import 'llm/tools.dart';
 import 'obstacles.dart';
+import 'speech_input.dart';
 import 'odometry.dart';
 import 'parts.dart';
 import 'protocol.g.dart';
@@ -209,7 +211,12 @@ class Hub {
   late final Gateway _gateway = Gateway(this);
 
   /// The tool layer, the conversation host and the MCP server (llm/).
-  late final LlmService llm = LlmService(_HubToolHost(this), version: version, log: log)..onReply = _reply;
+  late final LlmService llm = LlmService(_HubToolHost(this), version: version, log: log, speech: speech)
+    ..onReply = _reply
+    ..inbox.resend = _replyAgain;
+
+  /// Where speech becomes text (it works with the LLM off too).
+  late final SpeechInput speech = SpeechInput(log: log)..onFailed = _speechFailed;
 
   /// The last REST request relayed to each device (app, esp32): when, and
   /// whether the device answered. Only browsers (smabo-web) send them.
@@ -241,6 +248,7 @@ class Hub {
     _server = null;
     _gateway.close();
     llm.close();
+    speech.close();
   }
 
   // ── HTTP ────────────────────────────────────────────────────────────────
@@ -253,6 +261,7 @@ class Hub {
         unawaited(_handleWs(Conn(ws, remote)));
         return;
       }
+      if (await speech.handle(req)) return;
       if (await llm.handle(req)) return;
       if (await _gateway.handle(req)) return;
       if (web != null && (req.method == 'GET' || req.method == 'HEAD')) {
@@ -553,11 +562,14 @@ class Hub {
     if (_appResults.contains(topic)) llm.tools.onAppResult(frame);
     if (topic == _photo) return;
     final text = jsonEncode(frame);
-    if (topic == '/speech/recognized') _heard(frame, 'phone');
-    if (topic == '/speech/audio' && llm.transcribes) unawaited(_transcribe(frame));
+    if (topic == '/phone/config') {
+      final voice = frames.dataJson(frame)['voice'];
+      if (voice is Map && voice['stt_locale'] is String) speech.locale = voice['stt_locale'] as String;
+    }
+    if (topic == '/speech/audio' && speech.config.source == 'api') unawaited(_transcribe(frame));
     if (_appToExt.contains(topic)) {
       if (!extWithheld.contains(topic)) {
-        final id = topic == '/speech/audio' && extConnected ? llm.askExtension() : null;
+        final id = topic == '/speech/audio' && extConnected ? speech.askExtension() : null;
         _sendRole('ext', id == null ? text : jsonEncode({...frame, 'msg': {...frame['msg'] as Map, 'id': id}}));
         // withheld: e.g. /speech/audio kept for the hub's own speech-to-text
       }
@@ -581,8 +593,16 @@ class Hub {
     } else if (topic == '/gps/fix' && frame['msg'] is Map) {
       llm.tools.senses.onGps(frame['msg'] as Map);
     }
-    _sendRole('web', text);
-    _alsoExt(topic, text);
+    void tell() {
+      _sendRole('web', text);
+      _alsoExt(topic, text);
+    }
+
+    if (topic == '/speech/recognized' && speech.config.source == 'phone') {
+      _heard(_data(frame) ?? '', tell: tell);
+    } else {
+      tell();
+    }
   }
 
   void _fromEsp32(Conn c, String topic, Map<String, dynamic> frame) {
@@ -711,12 +731,12 @@ class Hub {
     }
     if (topic == '/llm/input') {
       final text = _data(frame);
-      if (text != null) unawaited(llm.agent.hear(text, via: 'text'));
+      if (text != null) unawaited(llm.inbox.take(_programOf(c), text));
       return;
     }
     if (topic == '/speech/recognized') {
-      _answered(frame);
-      if ((_data(frame) ?? '').trim().isEmpty) return; // it heard nothing or failed: nothing to show
+      _extRecognized(frame);
+      return;
     }
     final text = jsonEncode(frame);
     if (controlTopics.contains(topic)) {
@@ -730,54 +750,85 @@ class Hub {
     }
   }
 
-  /// An extension's `/speech/recognized`: with the id of a recording it was
-  /// sent, the text goes to the conversation host; without one it only tells
-  /// what was heard.
-  void _answered(Map<String, dynamic> frame) {
-    final msg = frame['msg'];
-    final id = msg is Map ? msg['id'] : null;
-    if (id is! String || id.isEmpty || !llm.takeAnswer(id)) return;
-    final error = (msg as Map)['error'];
-    if (error is String && error.isNotEmpty) {
-      unawaited(llm.recognitionFailed(error));
-      return;
-    }
-    final text = _data(frame);
-    if (text != null) unawaited(llm.agent.onRecognized(text));
-  }
-
-  /// What was heard goes to the conversation host (when it is on).
-  /// Speech recognised by [source] (phone): answered only when it
-  /// is the source chosen in the LLM settings.
-  void _heard(Map<String, dynamic> frame, String source) {
-    final heard = _data(frame);
-    if (heard != null && llm.answersSpeechFrom(source)) unawaited(llm.agent.onRecognized(heard));
-  }
-
   static String? _data(Map<String, dynamic> frame) {
     final msg = frame['msg'];
     final d = msg is Map ? msg['data'] : null;
     return d is String ? d : null;
   }
 
-  /// A recording from the phone to the transcription API (LLM setting stt =
-  /// api); what it heard goes out as `/speech/recognized`, like the phone's.
+  // ── speech recognition (speech_input.dart) ──────────────────────────────
+  /// What was said has become text. It goes two ways: to whoever shows or uses
+  /// it, as `/speech/recognized` ([tell]), and to the conversation host, which
+  /// answers while the LLM is on.
+  void _heard(String text, {required void Function() tell, String? id}) {
+    tell();
+    unawaited(llm.agent.hear(text, id: id ?? speech.newId()));
+  }
+
+  /// A recording from the phone, to the transcription API.
   Future<void> _transcribe(Map<String, dynamic> frame) async {
     final wav = _data(frame);
     if (wav == null) return;
-    final text = await llm.transcribe(wav);
+    final text = await speech.transcribe(wav);
     if (text == null) return;
-    final out = frames.pub('/speech/recognized', {'data': text});
-    _sendRole('web', out);
-    _alsoExt('/speech/recognized', out);
-    await llm.agent.onRecognized(text);
+    _heard(text, tell: () {
+      final out = frames.pub('/speech/recognized', {'data': text});
+      _sendRole('web', out);
+      _alsoExt('/speech/recognized', out);
+    });
   }
 
-  /// The conversation host answered: `/llm/reply` to the browsers and extensions.
+  /// An extension's `/speech/recognized`: with the id of a recording it was
+  /// asked to recognise, the text also goes to the conversation host; without
+  /// one it only tells what was heard.
+  void _extRecognized(Map<String, dynamic> frame) {
+    final msg = frame['msg'];
+    final id = msg is Map ? msg['id'] : null;
+    final text = (_data(frame) ?? '').trim();
+    void tell() => _sendRole('web', jsonEncode(frame));
+    final asked = id is String && id.isNotEmpty && speech.takeAnswer(id);
+    final error = msg is Map ? msg['error'] : null;
+    if (asked && error is String && error.isNotEmpty) {
+      speech.failed('the extension could not recognise it: $error');
+    } else if (text.isNotEmpty) {
+      asked ? _heard(text, tell: tell, id: id) : tell();
+    }
+  }
+
+  /// Speech could not be recognised: the robot says so when it would have
+  /// answered, and the browsers are told why.
+  void _speechFailed(String error) {
+    _sendRole('web', jsonEncode({'op': 'notice', 'source': 'speech', 'event': 'failed', 'message': error}));
+    if (llm.config.enabled) {
+      unawaited(llm.tools.call(BuiltinTools.say, {'text': llm.config.failureLine}, caller: 'agent'));
+    }
+  }
+
+  /// The conversation host answered: `/llm/reply` to the browsers and
+  /// extensions. The id an extension asked with goes back to that one only:
+  /// another program may be using the same.
   void _reply(AgentReply r) {
+    String out(bool withId) => frames.pub('/llm/reply', {'data': jsonEncode(r.toJson(withId: withId))});
+    _sendRole('web', out(r.asker == null));
+    if (extWithheld.contains('/llm/reply')) return;
+    for (final c in _byRole['ext']!.toList()) {
+      c.send(out(r.asker == null || r.asker == _programOf(c)));
+    }
+  }
+
+  /// An answer given before, once more, to the program that asked.
+  void _replyAgain(AgentReply r) {
     final out = frames.pub('/llm/reply', {'data': jsonEncode(r.toJson())});
-    _sendRole('web', out);
-    _alsoExt('/llm/reply', out);
+    for (final c in _byRole['ext']!.toList()) {
+      if (r.asker == _programOf(c)) c.send(out);
+    }
+  }
+
+  /// The program behind [c], the same after it connects again (when it said
+  /// who it is in `/hello`).
+  static Object _programOf(Conn c) {
+    final h = c.hello;
+    return h == null ? c : (c.remote, h.client, h.program);
   }
 
   /// For the tool layer's get_status: which parts are there is told from the

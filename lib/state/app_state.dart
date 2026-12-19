@@ -35,7 +35,7 @@ class AppState extends ChangeNotifier {
   AppState() {
     connections = ConnectionManager();
     hub = HubService(log: _addLog, onChange: _notify)
-      ..onLlmChanged = () {
+      ..onSettingsChanged = () {
         _applySpeechRoute();
         notifyListeners();
       };
@@ -169,7 +169,8 @@ class AppState extends ChangeNotifier {
 
     _applyOdom();
     await hub.start();
-    _applySpeechRoute(); // the LLM settings were read as the hub started
+    await speech.findOut();
+    _applySpeechRoute(); // its settings were read as the hub started
     connections.applySettings(settings);
     await _startConfigServer();
     await _initVoice();
@@ -487,18 +488,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Speech is recognised here, or recorded instead when the audio goes
-  /// outside (the mic serves one at a time; with the text too, the recording
-  /// is recognised afterwards). The text goes outside unless withheld at the hub.
-  ///
-  /// The LLM's speech source (smabo-web's Config tab) records too: `api` (the
-  /// hub sends the recording to a transcription API) and `extension` (an
-  /// extension recognises it, so the recording goes to it even without
-  /// [AppSettings.sendAudio]).
+  /// Whether speech is recognised here or recorded ([speechRoute]), from where
+  /// it is to be recognised (smabo-web's Config tab). What goes outside is
+  /// withheld at the hub.
   void _applySpeechRoute() {
-    final stt = hub.llmStt;
-    speech.recordAudio = (settings.sendAudio && _extConnected) || stt == 'api' || (stt == 'extension' && _extConnected);
-    speech.recognizeRecording = settings.sendText;
+    final r = speechRoute(
+        source: hub.speechSource,
+        extension: _extConnected,
+        sendAudio: settings.sendAudio,
+        canRecognizeRecording: speech.canRecognizeRecording);
+    speech.recordAudio = r.record;
+    speech.recognizeRecording = r.recognize;
     _applyWithheld();
   }
 
@@ -510,7 +510,7 @@ class AppState extends ChangeNotifier {
 
   void _applyWithheld() => hub.extWithheld = {
         if (!settings.sendText) '/speech/recognized',
-        if (!settings.sendAudio && hub.llmStt != 'extension') '/speech/audio',
+        if (!settings.sendAudio && hub.speechSource != 'extension') '/speech/audio',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
         if (!settings.sendOdom) '/odom',
         if (!settings.sendWheelVel) '/wheel_vel',
@@ -531,7 +531,6 @@ class AppState extends ChangeNotifier {
   /// What is sent outside: 'text', 'audio', 'results', 'video', 'odom' or 'wheel_vel'.
   Future<void> setSendOutside(String what, bool on) async {
     switch (what) {
-      // both may be on: the recording is then also recognised (Android 13+)
       case 'text':
         settings.sendText = on;
       case 'audio':
@@ -559,12 +558,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// A recorded utterance (base64 WAV) for speech recognition outside the
-  /// phone: an extension's (with [AppSettings.sendAudio] while one is
-  /// connected, or the LLM's speech source `extension`) or the hub's
-  /// transcription API (the LLM's speech source `api`).
+  /// phone (an extension's, or the hub's transcription API), or only to send
+  /// the audio outside ([AppSettings.sendAudio]).
   ///
-  /// Shape is smabo_interfaces/SpeechAudio (the hub adds the id when the LLM
-  /// waits for the text); over rosbridge a
+  /// Shape is smabo_interfaces/SpeechAudio (the hub adds the id when the text
+  /// is waited for); over rosbridge a
   /// uint8[] is a base64 string. The WAV header is self-describing (format /
   /// sample rate / channels), so no extra fields are needed.
   void _onSpeechAudio(String base64Wav) {

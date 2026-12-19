@@ -18,6 +18,25 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 /// (on the phone), or recording it for an extension's own STT.
 enum VoiceState { idle, listeningForWake, recognizing }
 
+/// What the mic does with an utterance, from where speech is recognised
+/// ([source]: phone, api or extension, the hub's setting).
+///
+///   * the phone recognises it when it is the source, or when the source is an
+///     extension and none is connected (the text is then only shown)
+///   * it is recorded when something else recognises it, or to send the audio
+///     outside as well ([sendAudio]); the mic serves one at a time, so the
+///     phone then recognises the recording. Where it cannot
+///     ([canRecognizeRecording]), the text comes first and no audio is sent.
+({bool record, bool recognize}) speechRoute({
+  required String source,
+  required bool extension,
+  required bool sendAudio,
+  required bool canRecognizeRecording,
+}) {
+  final here = source == 'phone' || (source == 'extension' && !extension);
+  return (record: !here || (sendAudio && extension && canRecognizeRecording), recognize: here);
+}
+
 /// Wake word and speech-to-text on the phone.
 ///
 /// The platform's recogniser ([speech_to_text]) spots the wake word. Once heard,
@@ -29,7 +48,7 @@ enum VoiceState { idle, listeningForWake, recognizing }
 /// until a short silence, wrapped as a WAV and emitted (base64) on [onAudio];
 /// the app sends it as `/speech/audio`. The mic serves one of them at a time:
 /// while the platform recogniser listens, a recording gets only silence (seen
-/// on a Galaxy S25, peak RMS 4). To send the text as well
+/// on a Galaxy S25, peak RMS 4). When the phone is to recognise it as well
 /// ([recognizeRecording]), the recording itself is recognised afterwards
 /// (Android 13+: AudioRecognizer.kt).
 ///
@@ -68,6 +87,18 @@ class SpeechService {
   /// With [recordAudio]: also recognise the recording and emit the text on
   /// [onRecognized] (Android only).
   bool recognizeRecording = false;
+
+  /// Whether this phone can recognise a recording (Android 13+; [findOut]).
+  bool canRecognizeRecording = false;
+
+  Future<void> findOut() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      canRecognizeRecording = await _audioStt.invokeMethod<bool>('available') ?? false;
+    } catch (e) {
+      _log('could not ask whether a recording can be recognised: $e');
+    }
+  }
 
   // The parts of the current utterance still running (recognition, recording).
   int _parts = 0;

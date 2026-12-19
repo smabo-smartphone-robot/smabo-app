@@ -22,11 +22,13 @@ import io.flutter.plugin.common.MethodChannel
  *
  * Channel "smabo/audio_stt", method "recognize":
  *   {pcm: ByteArray, rate: Int, locale: String} → {text: String?, error: Int?}
+ * method "available" → Boolean
  */
 class AudioRecognizer(private val context: Context) : MethodChannel.MethodCallHandler {
     private val main = Handler(Looper.getMainLooper())
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "available") return result.success(Build.VERSION.SDK_INT >= 33)
         if (call.method != "recognize") return result.notImplemented()
         if (Build.VERSION.SDK_INT < 33) {
             return result.success(mapOf("text" to null, "error" to -1)) // needs Android 13+

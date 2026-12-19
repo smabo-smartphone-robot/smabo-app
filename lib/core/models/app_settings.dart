@@ -39,8 +39,8 @@ class AppSettings {
   /// the text recognised here (`/speech/recognized`),
   bool sendText;
 
-  /// the recorded utterance (`/speech/audio`, for speech recognition there;
-  /// with [sendText] too, the recording is also recognised here, Android 13+),
+  /// the recorded utterance (`/speech/audio`; while the phone itself recognises
+  /// speech, only where it can recognise a recording: Android 13+),
   bool sendAudio;
 
   /// this phone's image processing results (`/vision/detections`, `/vision/markers`),
