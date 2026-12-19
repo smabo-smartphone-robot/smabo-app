@@ -79,11 +79,13 @@ class Scripted implements LlmClient {
   final histories = <List<LlmMessage>>[];
   final systems = <String>[];
   final offered = <List<String>>[];
+  void Function()? onAsked;
   @override
   Future<LlmReply> generate(String system, List<LlmMessage> history, List<ToolDef> tools) async {
     systems.add(system);
     histories.add(List.of(history));
     offered.add([for (final t in tools) t.name]);
+    onAsked?.call();
     final r = replies.removeAt(0);
     if (r is LlmError) throw r;
     return r as LlmReply;
@@ -102,17 +104,17 @@ void main() {
   Future<List<String>> names() async => [for (final t in await tools().list()) t.name];
   setUp(() async {
     hub = await startHub();
-    hub.llm.config.allowMotion = true;
+    hub.llm.tools.permissions.allowMotion = true;
   });
   tearDown(() => hub.stop());
 
   group('what is offered', () {
     test('moving tools only when allowed and the parts are on', () async {
-      hub.llm.config.allowMotion = false;
+      hub.llm.tools.permissions.allowMotion = false;
       final r = await robot(hub);
       expect(await names(), ['say', 'set_expression', 'get_status']);
       expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.movesNotAllowed);
-      hub.llm.config.allowMotion = true;
+      hub.llm.tools.permissions.allowMotion = true;
       expect(await names(), ['say', 'set_expression', 'get_status', 'move', 'turn', 'move_servo', 'stop']);
       tools().motion.onBase(Base.fromEsp32(config(drive: 'off')));
       expect(await names(), ['say', 'set_expression', 'get_status', 'move_servo', 'stop']);
@@ -216,14 +218,35 @@ void main() {
       going = call('move', {'distance_m': 1});
       await until(() => r.sent.isNotEmpty);
       expect((await call('turn', {'angle_deg': 5})).reason, ToolReason.alreadyMoving);
-      expect(await hub.llm.change({'allow_motion': false}), isNull);
+      expect(await hub.llm.changePermissions({'allow_motion': false}), isNull);
       expect((await going).reason, ToolReason.turnedOff);
 
-      hub.llm.config.allowMotion = true;
+      hub.llm.tools.permissions.allowMotion = true;
       going = call('move', {'distance_m': 1});
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await r.close();
       expect((await going).reason, ToolReason.esp32NotConnected);
+    });
+
+    test('turning the LLM off ends only what the conversation started', () async {
+      final r = await robot(hub);
+      hub.llm.config.enabled = true;
+      var going = tools().call('move', {'distance_m': 1}, caller: 'mcp');
+      await until(() => r.sent.isNotEmpty);
+      expect(await hub.llm.change({'enabled': false}), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(tools().moving, 'move');
+      expect(tools().movingFor, 'mcp');
+      expect(await hub.llm.agent.hear('止まれ'), isNull); // stops it, and is not answered
+      expect((await going).reason, ToolReason.stopped);
+      expect(tools().movingFor, isNull);
+
+      hub.llm.config.enabled = true;
+      r.sent.clear();
+      going = tools().call('move', {'distance_m': 1}, caller: 'agent');
+      await until(() => r.sent.isNotEmpty);
+      expect(await hub.llm.change({'enabled': false}), isNull);
+      expect((await going).reason, ToolReason.turnedOff);
     });
 
     test('a servo goes in small steps', () async {
@@ -292,13 +315,24 @@ void main() {
       await r.close();
     });
 
+    test('turned off while it thinks, it goes no further', () async {
+      final r = await robot(hub);
+      final llm = Scripted([callTool('move', {'distance_m': 1})]);
+      final a = agent(llm);
+      llm.onAsked = () => hub.llm.config.enabled = false;
+      final reply = (await a.hear('前に進んで', speak: false))!;
+      expect((reply.ok, reply.error), (false, 'the LLM is off'));
+      expect(r.sent, isEmpty);
+      await r.close();
+    });
+
     test('with nothing going on, a stop word is an ordinary utterance', () async {
       final llm = Scripted([LlmReply('止まっているよ', [])]);
       expect((await agent(llm).hear('止まって'))!.text, '止まっているよ');
     });
 
     test('without motion allowed, the rules are not sent', () async {
-      hub.llm.config.allowMotion = false;
+      hub.llm.tools.permissions.allowMotion = false;
       final llm = Scripted([LlmReply('やあ', [])]);
       await agent(llm).hear('やあ');
       expect(llm.systems.single, hub.llm.config.prompt);
@@ -324,7 +358,7 @@ void main() {
       final w = await web(hub);
       expect(await names(), isNot(contains('look')));
       expect((await call('look')).reason, ToolReason.cameraNotAllowed);
-      hub.llm.config.allowCamera = true;
+      hub.llm.tools.permissions.allowCamera = true;
       final llm = Scripted([callTool('look'), LlmReply('ねこ', []), LlmReply('うん', [])]);
       final ag = agent(llm);
       expect((await ag.hear('何が見える？', speak: false))!.text, 'ねこ');
@@ -340,7 +374,7 @@ void main() {
 
     test('an LLM that cannot see is asked again without the picture', () async {
       final a = await appWithCamera();
-      hub.llm.config.allowCamera = true;
+      hub.llm.tools.permissions.allowCamera = true;
       final llm = Scripted([callTool('look'), LlmError('HTTP 400: no images', status: 400), LlmReply('見えないみたい', [])]);
       expect((await agent(llm).hear('何が見える？', speak: false))!.text, '見えないみたい');
       expect(llm.histories.last.last.text, contains('could not be given the picture'));

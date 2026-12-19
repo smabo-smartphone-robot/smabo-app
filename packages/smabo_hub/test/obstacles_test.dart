@@ -138,7 +138,7 @@ void main() {
     late Hub hub;
     setUp(() async {
       hub = await startHub();
-      hub.llm.config.allowMotion = true;
+      hub.llm.tools.permissions.allowMotion = true;
     });
     tearDown(() => hub.stop());
     Future<ToolResult> call(String tool, Map<String, dynamic> args) => hub.llm.tools.call(tool, args, caller: 'test');

@@ -57,6 +57,15 @@ void main() {
     expect(JointList.fromEsp32(const {}).joints, isEmpty);
   });
 
+  test('a servo of the ESP32 that tells its angle', () {
+    final js = JointList.fromEsp32(const {
+      'servos': {
+        'joints': {'bus': {'driver': 'bus', 'id': 7, 'reads_position': true}, 'rc': {'channel': 3}}
+      }
+    }).joints;
+    expect([for (final j in js) j.readsPosition], [true, false]);
+  });
+
   test('every whole degree survives the way through radians', () {
     for (var d = -180; d <= 180; d++) {
       final j = JointList.fromEsp32({
@@ -115,7 +124,7 @@ void main() {
     });
 
     test('a joint that says where it is: the tool tells where it got to', () async {
-      hub.llm.config.allowMotion = true;
+      hub.llm.tools.permissions.allowMotion = true;
       final arm = await esp32(hub);
       arm.send(pub('/esp32/joints', {'data': jsonEncode(own)}));
       arm.send(pub('/esp32/joint_states', {'name': ['j1'], 'position': [0.0]}));

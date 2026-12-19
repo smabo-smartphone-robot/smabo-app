@@ -147,7 +147,21 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 }
 ```
 
-`http`, `app` and the list of expressions are read-only. `send_*` are what goes to programs outside the phone (`send_text` and `send_audio` cannot both be on: recording and speech recognition cannot use the mic at the same time). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
+`http`, `app` and the list of expressions are read-only. `send_*` are what goes to programs outside the phone (while the phone recognizes speech, `send_audio` works only on Android 13 or later, which can turn a recording into text; an iPhone or an older Android sends the text and no audio). Only where speech is recognized is kept in the hub, at `/speech/config` ("Speech recognition" below). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
+
+#### Speech recognition
+
+Choose where speech becomes text in smabo-web's Config tab, under "Phone (smabo-app)" → "Voice" (the hub's `GET/POST /speech/config`). It works whether the LLM is on or off.
+
+| Where (`source`) | What happens |
+|---|---|
+| The phone (`phone`, default) | The OS's recogniser turns it into text (free) |
+| An outside service (`api`) | The phone records what follows the wake word and the hub sends it to an API shaped like OpenAI's `/audio/transcriptions` (`url`, `model`, `api_key`). A paid service charges each time you talk, even while the LLM is off |
+| Send to an extension (`extension`) | The recording goes to the extension on `/speech/audio` with an `id`; it answers on `/speech/recognized` with the same `id` (once, within 60 seconds, or with an `error`). While no extension is connected, the phone recognizes speech, and that text does not go to the LLM |
+
+- The hub sends the text two ways: `/speech/recognized` (to show it in smabo-web and tell extensions) and, while the LLM is on, its conversation. An extension that passes `/speech/recognized` on to `/llm/input` makes the LLM answer twice
+- Only text from the chosen place goes to the LLM
+- The language is `voice.stt_locale` wherever it is recognized. The API key is handled like the LLM's
 
 #### Expressions are chosen by name
 
@@ -204,16 +218,21 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 | Kind | OpenAI-compatible (OpenAI, Gemini's OpenAI-compatible address, Ollama, LM Studio …) or Claude (Messages API) |
 | Address, model, API key | e.g. `http://<PC>:11434/v1` for Ollama. The API key is kept in the hub and never sent back (only whether one is set, `api_key_set`, and its last 4 characters to tell keys apart, `api_key_hint`; none for keys under 12 characters). Changing the address to another server removes the saved key, so a key is never sent to another server |
 | Test | `POST /llm/test`: a short exchange that calls `get_status` |
+
+**What the tools may do**: set under "What the LLM and MCP may do" in the Config tab (the hub's `GET/POST /tools/config`). It applies to the LLM and the MCP server alike, and turning the LLM off does not change it.
+
+| Setting | What it is |
+|---|---|
 | Move the robot (`allow_motion`) | Off by default. Tools that move the robot, extensions' too, can be used only while it is on |
 | See the camera (`allow_camera`) | Off by default. `look` can be used while it is on and the app's camera is on, and `get_detections` while the image processing is on too |
 | Know the position (`allow_location`) | Off by default. `get_location` can be used while it is on and the app's GPS is on |
-| Where speech is recognized | The phone (default: the OS's recogniser, free), an outside service (the phone records what follows the wake word and the hub sends it to an API shaped like OpenAI's `/audio/transcriptions`) or an extension (the recording goes to it on `/speech/audio`; it answers on `/speech/recognized` with the recording's `id`, once within 60 seconds, or with an `error`). Wherever it is recognised, the LLM gets text. Only the chosen source is answered, so nothing is answered twice |
 
 **Rules for moving** (kept in the hub, outside the LLM)
 
 - Up to 1 m or 360° at a time, at 0.15 m/s and 1.0 rad/s; servos at 60°/s within the joints' limits. One moving tool at a time
 - Distance and angle are measured by the wheel encoders. Without them they are estimated from the time, and the result says so
 - It stops on "stop" and the like (at once, without the LLM), when someone drives from the browser, when the permission is turned off, when the ESP32 is gone, when the wheels do not turn, and on a timeout
+- Turning the LLM off stops a move the LLM started. A move started through the MCP server goes on ("stop" still works while the LLM is off)
 - `move_arm` moves the tip of the arm by metres forward, left and up from where it is (up to 20 cm each way at a time, the tip at 10 cm/s at most). When the tip cannot get there the arm does not move, and the nearest place is told. It does not go into the robot's own body either. Which way the gripper points cannot be chosen. `set_gripper` takes how many percent to open; whether it holds something cannot be told
 - The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joints`. With an ESP32 whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
 - With `photo`, `move_arm` and `set_gripper` also give a photo taken after the move (needs "See the camera"). As smabo is normally put together, the phone's camera may not see the tip
@@ -247,9 +266,9 @@ Claude Desktop's and claude.ai's custom connectors connect from Anthropic's clou
 
 - smabo-web: the LLM tab
 - HTTP: `POST /llm/chat` with `{"text": "…", "speak": true}` (`speak` false: not read aloud); the answer `{"input", "via", "text", "ok", "error"?}` comes back
-- Extensions (such as smabo-ros): send text on `/ext/llm/input` and read the answers on `/llm/reply`
+- Extensions (such as smabo-ros): send JSON `{"id", "text"}` (or the text alone) on `/ext/llm/input` and read the answer on `/llm/reply` with the same `id`. The same `id` sent again is not answered twice; the same answer is sent once more (until 60 seconds after it). To ask again, use a new `id`
 
-**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending tool definitions (the same shape as MCP's) on `/ext/tools`. A call arrives on `/tool/call`; answer on `/ext/tool/result` with the same id. The tools go away when the program disconnects. `/tool/cancel` arrives when a call must end early. See smabo-protocol's README.
+**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending tool definitions (the same shape as MCP's) on `/ext/tools`. Sent as `{"id", "tools": […]}`, the result on `/tools/status` carries the same `id`. A call arrives on `/tool/call`; answer on `/ext/tool/result` with the same id. The tools go away when the program disconnects. `/tool/cancel` arrives when a call must end early. See smabo-protocol's README.
 
 When the hub runs on a PC, `--llm-config <file>` says where the settings are kept (the file is made readable by its owner only).
 

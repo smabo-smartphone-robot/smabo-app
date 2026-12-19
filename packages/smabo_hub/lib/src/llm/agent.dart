@@ -1,7 +1,7 @@
 /// The conversation host (Agent): what the phone heard (or text typed to it)
 /// → the LLM → tools → the reply read aloud.
 ///
-///   * input comes as speech (the source chosen in [LlmConfig.stt]) or as text
+///   * input comes as speech (what was recognised, speech_input.dart) or as text
 ///     (`/llm/input`, `POST /llm/chat`); both share one conversation
 ///   * every exchange ends in one [AgentReply] ([onReply]: the hub sends it as
 ///     `/llm/reply`)
@@ -17,9 +17,11 @@
 ///     [LlmConfig.historyResetMin] minutes of silence
 ///   * every tool goes through the tool layer, which checks it; the LLM's
 ///     answer is not trusted here
-///   * while the LLM may move the robot, a stop word ([isStopWord]) stops it at
+///   * while the tools may move the robot, a stop word ([isStopWord]) stops it at
 ///     once, without asking the LLM and without waiting in the queue; what was
 ///     being answered (or waiting) ends there
+///   * turned off while it answers, it goes no further; a move another caller
+///     started goes on, and a stop word still stops it
 ///   * a picture is sent only while the exchange it was taken in lasts
 library;
 
@@ -73,27 +75,30 @@ class Agent {
     _lastHeard = null;
   }
 
-  /// Speech was recognised as [text].
-  Future<void> onRecognized(String text) => hear(text);
-
   /// Answer [text] ([via]: speech or text). [speak]: read the reply aloud.
+  /// [id]: goes back in the reply; [asker]: who gets it (see [AgentReply]).
   /// Null when there is nothing to answer (empty, or speech while off).
-  Future<AgentReply?> hear(String text, {String via = 'speech', bool speak = true}) {
+  Future<AgentReply?> hear(String text, {String via = 'speech', bool speak = true, String? id, Object? asker}) {
+    AgentReply turnedAway(String input, String why) =>
+        AgentReply(input, via, const [], ok: false, error: why, id: id, asker: asker, taken: false);
     final input = text.trim();
     if (input.isEmpty) return Future.value(null);
+    final stops = tools.permissions.allowMotion && isStopWord(input);
     if (!config().enabled) {
+      // an app outside may be moving it (the MCP server works while the LLM is off)
+      if (stops && tools.moving != null) tools.stopMoves(ToolReason.stopped);
       if (via == 'speech') return Future.value(null);
-      final r = AgentReply(input, via, const [], ok: false, error: 'the LLM is off');
+      final r = turnedAway(input, 'the LLM is off');
       onReply?.call(r);
       return Future.value(r);
     }
-    if (config().allowMotion && isStopWord(input)) {
+    if (stops) {
       final active = _open > 0 || tools.moving != null;
       tools.stopMoves(ToolReason.stopped);
       if (active) {
         _stopped++;
         log('agent: stopped by "$input"');
-        final r = AgentReply(input, via, const []); // the exchange it ended says so
+        final r = AgentReply(input, via, const [], id: id, asker: asker); // the exchange it ended says so
         onReply?.call(r);
         return Future.value(r);
       }
@@ -103,7 +108,7 @@ class Agent {
     if (_open > maxWaiting || _taken.length >= maxPerMinute) {
       final why = _open > maxWaiting ? 'too many are waiting' : 'more than $maxPerMinute in a minute';
       log('agent: not answered ($why)');
-      final r = AgentReply(input, via, const [], ok: false, error: why);
+      final r = turnedAway(input, why);
       onReply?.call(r);
       return Future.value(r);
     }
@@ -111,12 +116,13 @@ class Agent {
     _open++;
     final done = Completer<AgentReply?>();
     final stoppedBefore = _stopped;
-    _queue = _queue.then((_) => _answer(input, via, speak, stoppedBefore)).then((r) {
+    _queue = _queue.then((_) => _answer(input, via, speak, stoppedBefore)).then((a) {
+      final r = a?.to(id, asker);
       if (r != null) onReply?.call(r);
       done.complete(r);
     }).catchError((Object e) {
       log('agent: $e');
-      if (!done.isCompleted) done.complete(AgentReply(input, via, const [], ok: false, error: '$e'));
+      if (!done.isCompleted) done.complete(AgentReply(input, via, const [], ok: false, error: '$e', id: id, asker: asker));
     }).whenComplete(() => _open--);
     return done.future;
   }
@@ -158,6 +164,8 @@ class Agent {
       return AgentReply(text, via, said, ok: false, error: ToolReason.stopped);
     }
 
+    AgentReply off() => AgentReply(text, via, said, ok: false, error: 'the LLM is off');
+
     try {
       if (cfg.thinkingExpression.isNotEmpty) {
         unawaited(tools.call(BuiltinTools.setExpression, {'name': cfg.thinkingExpression}, caller: 'agent'));
@@ -165,6 +173,7 @@ class Agent {
       for (var step = 0; step < cfg.maxSteps; step++) {
         final offered = [for (final t in await tools.list()) if (t.name != BuiltinTools.say) t];
         if (halted()) return await halt();
+        if (!cfg.enabled) return off();
         LlmReply reply;
         try {
           final prompt = cfg.promptFor(offered);
@@ -182,12 +191,13 @@ class Agent {
           return AgentReply(text, via, said, ok: false, error: e.message);
         }
         if (halted()) return await halt();
+        if (!cfg.enabled) return off();
         history.add(LlmMessage.assistant(reply.text, reply.toolCalls));
         if (reply.text.isNotEmpty) await say(reply.text);
         if (reply.toolCalls.isEmpty) return AgentReply(text, via, said);
         for (final c in reply.toolCalls) {
           if (offered.any((t) => t.name == c.name && t.moves)) moved = true;
-          final r = halted()
+          final r = halted() || !cfg.enabled
               ? ToolResult.rejected(ToolReason.stopped) // the rest of a round that was stopped
               : c.name == BuiltinTools.say
                   ? ToolResult.rejected(ToolReason.unknownTool) // not offered: the host speaks the text itself
@@ -210,7 +220,20 @@ class Agent {
 
 /// One exchange: what was heard or read, and what the robot answered.
 class AgentReply {
-  AgentReply(this.input, this.via, this.texts, {this.ok = true, this.error});
+  AgentReply(this.input, this.via, this.texts, {this.ok = true, this.error, this.id, this.asker, this.taken = true});
+
+  /// The id it was asked with (`/llm/input`), or the one the hub gave the utterance.
+  final String? id;
+
+  /// The program whose [id] it is; null: the hub's own, the same for everyone.
+  final Object? asker;
+
+  /// False: turned away (the LLM off, too many at once), so it may be asked again.
+  final bool taken;
+
+  AgentReply to(String? id, Object? asker) =>
+      AgentReply(input, via, texts, ok: ok, error: error, id: id, asker: asker, taken: taken);
+
   final String input;
 
   /// speech or text.
@@ -223,7 +246,8 @@ class AgentReply {
 
   String get text => texts.join(' ');
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool withId = true}) => {
+        if (withId && id != null) 'id': id,
         'input': input,
         'via': via,
         'text': text,

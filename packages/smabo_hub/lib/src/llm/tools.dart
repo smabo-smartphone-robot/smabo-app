@@ -8,7 +8,7 @@
 ///   * a call: is the tool there → do the arguments fit its schema → may it
 ///     move the robot → run → wait for the result with the same id → log →
 ///     return it
-///   * a tool that moves the robot runs only when the settings allow motion,
+///   * a tool that moves the robot runs only when [permissions] allow motion,
 ///     nobody drives from a browser, and no other moving tool runs;
 ///     [ToolExecutor.stopMoves] ends it (an extension gets `/tool/cancel`)
 ///   * `look` and `get_detections` use the camera, and `get_location` the GPS,
@@ -26,6 +26,7 @@ import 'dart:io';
 import '../frames.dart' as frames;
 import '../obstacles.dart';
 import 'motion.dart';
+import 'permissions.dart';
 import 'schema.dart';
 import 'senses.dart';
 
@@ -135,13 +136,13 @@ class ToolReason {
   static const armHitsBody = 'arm_would_hit_the_robot';
 
   static const _meaning = {
-    movesNotAllowed: 'the settings do not allow the LLM to move the robot',
-    cameraNotAllowed: 'the settings do not allow the LLM to see the camera',
+    movesNotAllowed: 'the settings do not allow tools to move the robot',
+    cameraNotAllowed: 'the settings do not allow tools to see the camera',
     'camera_off': 'the camera is turned off on the phone',
     visionOff: 'a person turns it on, and chooses what it looks for, on the Vision screen',
     nothingFromCamera: 'the image processing has sent nothing lately; the camera may be turned off on the phone',
     nothingFromLidar: 'nothing has come from the LiDAR or a distance sensor lately',
-    locationNotAllowed: 'the settings do not allow the LLM to know where the robot is',
+    locationNotAllowed: 'the settings do not allow tools to know where the robot is',
     nothingFromImu: 'nothing usable has come from the phone\'s motion sensor lately; it may be turned off on the phone',
     nothingFromGps: 'the phone has not told its position lately; the GPS may be turned off on the phone, or it is indoors',
     appNotConnected: 'the phone app is not connected',
@@ -221,15 +222,11 @@ class BuiltinTools {
 }
 
 class ToolExecutor {
-  /// [allowMotion], [allowCamera], [allowLocation]: the settings now (off unless given).
-  ToolExecutor(this.host, {bool Function()? allowMotion, bool Function()? allowCamera, bool Function()? allowLocation})
-      : _allowMotion = allowMotion ?? (() => false),
-        _allowCamera = allowCamera ?? (() => false),
-        _allowLocation = allowLocation ?? (() => false);
+  ToolExecutor(this.host);
   final ToolHost host;
-  final bool Function() _allowMotion;
-  final bool Function() _allowCamera;
-  final bool Function() _allowLocation;
+
+  /// What the tools may do, whoever calls them (all off at first).
+  final permissions = ToolPermissions();
 
   /// What stands in the robot's way, from its distance sensors.
   final Obstacles obstacles = Obstacles();
@@ -243,6 +240,10 @@ class ToolExecutor {
   /// The moving tool running now (smabo's own or an extension's), or null.
   String? get moving => _moving;
   String? _moving;
+
+  /// Who called [moving] (agent, mcp), or null.
+  String? get movingFor => _moving == null ? null : _movingFor;
+  String? _movingFor;
 
   /// How many times [stopMoves] was called: a conversation that was moving the
   /// robot notices it and ends, instead of trying again.
@@ -331,18 +332,18 @@ class ToolExecutor {
     await _refreshExpressionNames();
     final registered = [for (final r in _registered.values) r.$1];
     final moves = [
-      if (_allowMotion()) ...[
+      if (permissions.allowMotion) ...[
         if (host.esp32Connected) ...motion.usable,
         for (final t in registered) if (t.moves) t,
       ]
     ];
     return [
       _sayDef(), _expressionDef(), _statusDef(), //
-      if (_allowCamera() && host.appConnected) _lookDef,
-      if (_allowCamera() && host.appConnected && senses.visionOn) Senses.detectionsDef,
+      if (permissions.allowCamera && host.appConnected) _lookDef,
+      if (permissions.allowCamera && host.appConnected && senses.visionOn) Senses.detectionsDef,
       if (senses.hasScan || obstacles.hasRanges) Senses.distancesDef,
       if (senses.hasImu) Senses.postureDef,
-      if (_allowLocation() && senses.hasFix) Senses.locationDef,
+      if (permissions.allowLocation && senses.hasFix) Senses.locationDef,
       for (final t in registered) if (!t.moves) t,
       ...moves,
       if (moves.isNotEmpty) _stopDef,
@@ -378,7 +379,7 @@ class ToolExecutor {
   }
 
   // ── a call ──────────────────────────────────────────────────────────────
-  /// Run [name] with [args]. [caller] is for the log (agent, mcp).
+  /// Run [name] with [args]. [caller]: agent (the conversation host) or mcp.
   Future<ToolResult> call(String name, Map<String, dynamic> args, {required String caller}) async {
     final r = await _call(name, args, caller);
     host.log('tool: $caller → $name ${_short(jsonEncode(args))} → ${r.status}'
@@ -392,10 +393,11 @@ class ToolExecutor {
     final err = schemaError(args, def.inputSchema);
     if (err != null) return ToolResult.rejected('${ToolReason.invalidArgs}: $err');
     if (def.moves) {
-      if (!_allowMotion()) return ToolResult.rejected(ToolReason.movesNotAllowed);
+      if (!permissions.allowMotion) return ToolResult.rejected(ToolReason.movesNotAllowed);
       if (host.drivenFromBrowser) return ToolResult.rejected(ToolReason.drivenFromBrowser);
       if (_moving != null) return ToolResult.rejected(ToolReason.alreadyMoving);
       _moving = name;
+      _movingFor = caller;
       host.log('tool: $caller moves the robot: $name ${_short(jsonEncode(args))}');
       try {
         if (_registered.containsKey(name)) return await _extension(def, args);
@@ -414,10 +416,10 @@ class ToolExecutor {
         stopMoves(ToolReason.stopped, countIt: caller != 'agent');
         return ToolResult.ok('stopped');
       case BuiltinTools.look:
-        if (!_allowCamera()) return ToolResult.rejected(ToolReason.cameraNotAllowed);
+        if (!permissions.allowCamera) return ToolResult.rejected(ToolReason.cameraNotAllowed);
         return _command(def, '/camera/snapshot', const {});
       case SenseTools.findings:
-        if (!_allowCamera()) return ToolResult.rejected(ToolReason.cameraNotAllowed);
+        if (!permissions.allowCamera) return ToolResult.rejected(ToolReason.cameraNotAllowed);
         if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
         return senses.detections();
       case SenseTools.distances:
@@ -426,7 +428,7 @@ class ToolExecutor {
         if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
         return senses.posture();
       case SenseTools.location:
-        if (!_allowLocation()) return ToolResult.rejected(ToolReason.locationNotAllowed);
+        if (!permissions.allowLocation) return ToolResult.rejected(ToolReason.locationNotAllowed);
         if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
         return senses.location();
       case BuiltinTools.say:
@@ -440,7 +442,7 @@ class ToolExecutor {
   /// [r] of a motion, with a photo taken after it (or why there is none).
   Future<ToolResult> _withPhoto(ToolResult r) async {
     final ToolResult p;
-    if (!_allowCamera()) {
+    if (!permissions.allowCamera) {
       p = ToolResult.rejected(ToolReason.cameraNotAllowed);
     } else {
       await Future<void>.delayed(const Duration(milliseconds: 300)); // until it stands still
@@ -530,18 +532,25 @@ class ToolExecutor {
 
   // ── extensions ──────────────────────────────────────────────────────────
   /// `/tools` from an extension ([owner]): its list replaces what it sent before.
+  /// The data is the list, or `{"id", "tools": [...]}`, whose id `/tools/status` carries.
   void register(Object owner, Map<String, dynamic> frame, void Function(String) send) {
     Object? list;
+    String? id;
     try {
       final data = (frame['msg'] as Map?)?['data'];
       list = data is String ? jsonDecode(data) : null;
     } on FormatException {
       list = null;
     }
+    if (list case {'tools': final tools}) {
+      final given = list['id'];
+      if (given is String && given.isNotEmpty) id = given;
+      list = tools;
+    }
     final accepted = <String>[];
     final rejected = <Map<String, String>>[];
     if (list is! List) {
-      rejected.add({'name': '', 'reason': 'invalid: data must be a JSON array'});
+      rejected.add({'name': '', 'reason': 'invalid: data must be a JSON array, or an object with one in tools'});
     } else {
       _registered.removeWhere((_, r) => identical(r.$2, owner));
       for (final j in list) {
@@ -558,7 +567,7 @@ class ToolExecutor {
       }
     }
     send(frames.pub('/tools/status', {
-      'data': jsonEncode({'accepted': accepted, 'rejected': rejected})
+      'data': jsonEncode({if (id != null) 'id': id, 'accepted': accepted, 'rejected': rejected})
     }));
     host.log('tools: registered ${accepted.isEmpty ? 'none' : accepted.join(', ')}'
         '${rejected.isEmpty ? '' : '; rejected ${rejected.map((r) => '${r['name']} (${r['reason']})').join(', ')}'}');

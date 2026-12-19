@@ -240,6 +240,24 @@ void main() {
       await e.close();
     });
 
+    test('an id on /tools comes back in /tools/status', () async {
+      final e = await ext(hub);
+      Future<Map<String, dynamic>> send(Object? d) async {
+        e.send(pub('/ext/tools', {'data': jsonEncode(d)}));
+        return data(await waitFor(e, '/tools/status'));
+      }
+
+      final greet = tool('greet', meta: {'smabo/moves': false});
+      expect(await send({'id': 'a-1', 'tools': [greet]}), {'id': 'a-1', 'accepted': ['greet'], 'rejected': <Object>[]});
+      expect(await send([greet]), {'accepted': ['greet'], 'rejected': <Object>[]}); // the list alone, as before
+      expect((await send({'tools': <Object>[]})).keys, ['accepted', 'rejected']);
+      await send([greet]);
+      final bad = await send({'id': 'a-2', 'tools': 'greet'}); // not a list: nothing changes
+      expect((bad['id'], (bad['rejected'] as List).length), ('a-2', 1));
+      expect([for (final t in await hub.llm.tools.list()) t.name], contains('greet'));
+      await e.close();
+    });
+
     test('when the extension leaves, its tools go and its calls are aborted', () async {
       final e = await ext(hub);
       var changes = 0;
@@ -409,14 +427,14 @@ void main() {
       expect(llm.requests, isEmpty);
     });
 
-    test('speech is answered only from the source chosen in stt', () async {
+    test('speech is answered only from the chosen source', () async {
       await use([openAiText('はい')]);
       final e = await ext(hub);
       await e.drain();
-      e.send(pub('/ext/speech/recognized', {'data': 'ねえ'})); // stt = phone: not answered
+      e.send(pub('/ext/speech/recognized', {'data': 'ねえ'})); // the phone is the source: not answered
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(llm.requests, isEmpty);
-      hub.llm.config.patch({'stt': 'extension'});
+      hub.speech.config.patch({'source': 'extension'});
       hear('こっちは聞かない');
       a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
       final id = (await waitFor(e, '/speech/audio'))['msg']['id'];
@@ -429,7 +447,7 @@ void main() {
 
     test('an extension answers a recording by its id, once', () async {
       await use([for (var i = 0; i < 5; i++) openAiText('はい')]);
-      hub.llm.config.patch({'stt': 'extension'});
+      hub.speech.config.patch({'source': 'extension'});
       final e = await ext(hub);
       await e.drain();
       Future<String> record() async {
@@ -460,7 +478,7 @@ void main() {
     });
 
     test('a recording only sent out has no id; what was heard still reaches the web', () async {
-      await use([openAiText('x')]); // stt = phone
+      await use([openAiText('x')]); // the phone is the source
       final e = await ext(hub);
       final w = await web(hub);
       await e.drain();
@@ -475,10 +493,10 @@ void main() {
 
     test('an answer that comes too late is not taken', () {
       var now = DateTime(2026);
-      final s = LlmService(hub.llm.tools.host, version: 't', log: (_) {}, now: () => now);
-      s.config.applyUnchecked({'enabled': true, 'stt': 'extension'});
+      final s = SpeechInput(log: (_) {}, now: () => now);
+      s.config.patch({'source': 'extension'});
       final id = s.askExtension()!;
-      now = now.add(LlmService.audioAnswerWithin + const Duration(seconds: 1));
+      now = now.add(SpeechInput.answerWithin + const Duration(seconds: 1));
       expect(s.takeAnswer(id), isFalse);
       s.close();
     });
@@ -499,6 +517,76 @@ void main() {
       await e.close();
     });
 
+    test('an id on /llm/input comes back, and the same one is answered once', () async {
+      await use([openAiText('A'), openAiText('B'), openAiText('C')]);
+      final w = await web(hub), e = await ext(hub), other = await ext(hub);
+      for (final c in [w, e, other]) {
+        await c.drain();
+      }
+      void ask(TestWs c, String id, String text) =>
+          c.send(pub('/ext/llm/input', {'data': jsonEncode({'id': id, 'text': text})}));
+      ask(e, 'a1', '前に進んで');
+      ask(e, 'a1', '前に進んで'); // again while it is being answered
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'A');
+      final full = {'id': 'a1', 'input': '前に進んで', 'via': 'text', 'text': 'A', 'ok': true};
+      expect(data(await waitFor(e, '/llm/reply')), full);
+      for (final c in [w, other]) {
+        expect(data(await waitFor(c, '/llm/reply')), {...full}..remove('id')); // only the one that asked gets it
+      }
+      ask(e, 'a1', '前に進んで'); // again afterwards: the same answer, to it only
+      expect(data(await waitFor(e, '/llm/reply')), full);
+      expect(llm.requests.length, 1);
+      ask(other, 'a1', 'ほかの人'); // another program may use the same id
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'B');
+      expect(data(await waitFor(other, '/llm/reply'))['id'], 'a1');
+      ask(e, 'a2', '前に進んで'); // the same words with a new id
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'C');
+      expect(llm.requests.length, 3);
+      expect([for (var i = 0; i < 2; i++) data(await waitFor(w, '/llm/reply'))['text']], ['B', 'C']); // A only once
+      for (final c in [w, e, other]) {
+        await c.close();
+      }
+    });
+
+    test('a request turned away may be sent again with its id; an id is forgotten in time', () async {
+      await use([openAiText('A'), openAiText('B')], {'enabled': false});
+      var now = DateTime(2026);
+      final sent = <AgentReply>[];
+      final inbox = LlmInbox(hub.llm.agent, log: (_) {}, resend: sent.add, now: () => now);
+      final ask = jsonEncode({'id': 'x', 'text': 'やあ'});
+      await inbox.take('p', ask);
+      hub.llm.config.patch({'enabled': true});
+      final done = inbox.take('p', ask);
+      await answerGoal(a, '/speech/say', '/speech/say/result');
+      await done;
+      await inbox.take('p', ask);
+      expect((sent.single.id, sent.single.text, llm.requests.length), ('x', 'A', 1));
+      now = now.add(LlmInbox.rememberFor + const Duration(seconds: 1));
+      final again = inbox.take('p', ask);
+      await answerGoal(a, '/speech/say', '/speech/say/result');
+      await again;
+      expect(llm.requests.length, 2);
+      expect(LlmInput.parse('{"id": 1}').text, '{"id": 1}'); // not in the form: the text itself
+    });
+
+    test('speech is recognised with the LLM off, and only told', () async {
+      await use([openAiText('x')], {'enabled': false});
+      hub.speech.config.patch({'source': 'extension'});
+      final w = await web(hub), e = await ext(hub);
+      a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
+      final id = (await waitFor(e, '/speech/audio'))['msg']['id'];
+      e.send(pub('/ext/speech/recognized', {'data': 'ねえ', 'id': id}));
+      expect((await waitFor(w, '/speech/recognized'))['msg']['data'], 'ねえ');
+      hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:9/v1'});
+      a.send(pub('/app/speech/audio', {'data': base64Encode([1, 2, 3])}));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(w.inbox.where((f) => f['op'] == 'notice' && f['source'] == 'speech').length, 1);
+      expect(a.inbox.where((f) => f['topic'] == '/speech/say'), isEmpty);
+      expect(llm.requests, isEmpty);
+      await w.close();
+      await e.close();
+    });
+
     test('POST /llm/chat: the reply comes back; speak false keeps the robot quiet', () async {
       await use([openAiText('静かに答えます')]);
       final (s, r) = await http('POST', hub.port, '/llm/chat', body: {'text': 'しずかに', 'speak': false});
@@ -511,7 +599,7 @@ void main() {
       expect((await http('POST', hub.port, '/llm/chat', body: {'text': 'x'})).$1, 409);
     });
 
-    test('stt api: the recording goes to the transcription API and what it heard is answered', () async {
+    test('an outside service: the recording goes to the transcription API and what it heard is answered', () async {
       await use([openAiText('聞こえたよ')]);
       final stt = await HttpServer.bind('127.0.0.1', 0);
       final asked = <(String, String, String)>[];
@@ -522,9 +610,10 @@ void main() {
         req.response.write(jsonEncode({'text': ' こんにちは '}));
         await req.response.close();
       });
-      hub.llm.config.patch({'stt': 'api', 'stt_url': 'http://127.0.0.1:${stt.port}/v1', 'stt_model': 'whisper-1', 'stt_api_key': 'k'});
+      hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:${stt.port}/v1', 'model': 'whisper-1', 'api_key': 'k'});
       final w = await web(hub);
       await w.drain();
+      a.send(pub('/app/phone/config', {'data': jsonEncode({'voice': {'stt_locale': 'en_US'}})}));
       hear('電話の認識は使わない');
       a.send(pub('/app/speech/audio', {'data': base64Encode(utf8.encode('RIFF-fake-wav'))}));
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], '聞こえたよ');
@@ -536,7 +625,7 @@ void main() {
       expect(path, '/v1/audio/transcriptions');
       expect(auth, 'Bearer k');
       expect(body, contains('name="model"\r\n\r\nwhisper-1'));
-      expect(body, contains('name="language"\r\n\r\nja'));
+      expect(body, contains('name="language"\r\n\r\nen'));
       expect(body, contains('filename="speech.wav"'));
       expect(body, contains('RIFF-fake-wav'));
       await w.close();
@@ -551,7 +640,7 @@ void main() {
         req.response.write(jsonEncode({'text': 'ねえ'}));
         await req.response.close();
       });
-      hub.llm.config.patch({'stt': 'api', 'stt_url': 'http://127.0.0.1:${stt.port}/v1'});
+      hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:${stt.port}/v1'});
       hub.extWithheld = {'/speech/audio'};
       final e = await ext(hub);
       await e.drain();
@@ -562,9 +651,9 @@ void main() {
       await stt.close(force: true);
     });
 
-    test('stt api failing: the robot says it cannot reach its brain', () async {
+    test('the outside service failing: the robot says it cannot reach its brain', () async {
       await use([]);
-      hub.llm.config.patch({'stt': 'api', 'stt_url': 'http://127.0.0.1:9/v1'});
+      hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:9/v1'});
       a.send(pub('/app/speech/audio', {'data': base64Encode([1, 2, 3])}));
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], LlmConfig.failureLines['ja']);
       expect(llm.requests, isEmpty);
@@ -643,13 +732,13 @@ void main() {
       final tools = ToolExecutor(_NoHost());
       final agent = Agent(
           tools: tools, config: () => cfg, log: (_) {}, makeClient: (_) => _EchoClient(), now: () => now);
-      await agent.onRecognized('a');
+      await agent.hear('a');
       expect(agent.history.length, 2);
       now = now.add(const Duration(minutes: 4));
-      await agent.onRecognized('b');
+      await agent.hear('b');
       expect(agent.history.length, 4);
       now = now.add(const Duration(minutes: 6));
-      await agent.onRecognized('c');
+      await agent.hear('c');
       expect([for (final m in agent.history) m.text], ['c', 'echo c']);
       tools.close();
     });
@@ -729,12 +818,11 @@ void main() {
       expect(s1, 200);
       expect(after['api_key_set'], isTrue);
       expect(after['api_key_hint'], 'wxyz');
-      final (_, stt) = await http('POST', hub.port, '/llm/config', body: {'stt': 'api', 'stt_url': 'https://stt.example/v1', 'stt_api_key': 'short'});
-      expect(stt['stt'], 'api');
-      expect(stt['stt_api_key_set'], isTrue);
-      expect(stt['stt_api_key_hint'], '');
-      expect(stt.containsKey('stt_api_key'), isFalse);
-      expect((await http('POST', hub.port, '/llm/config', body: {'stt': 'cloud'})).$1, 400);
+      final (_, stt) = await http('POST', hub.port, '/speech/config', body: {'source': 'api', 'url': 'https://stt.example/v1', 'api_key': 'short'});
+      expect(stt, {'source': 'api', 'url': 'https://stt.example/v1', 'model': '', 'api_key_set': true, 'api_key_hint': ''});
+      expect((await http('GET', hub.port, '/speech/config')).$2, stt);
+      expect((await http('POST', hub.port, '/speech/config', body: {'source': 'cloud'})).$1, 400);
+      expect((await http('POST', hub.port, '/llm/config', body: {'stt': 'api'})).$1, 400); // not the LLM's
       expect(jsonEncode(after), isNot(contains('secret')));
       expect((await store.load())!['api_key'], 'sk-test-secret-wxyz');
       if (!Platform.isWindows) {
@@ -743,7 +831,27 @@ void main() {
       final hub2 = await startHub();
       await hub2.llm.useStore(store);
       expect(hub2.llm.config.model, 'm');
+      expect((hub2.speech.config.source, hub2.speech.config.apiKey), ('api', 'short')); // saved as before, with the LLM's
       await hub2.stop();
+    });
+
+    test('what the tools may do is set apart from the LLM, and saved as before', () async {
+      final store = FileLlmConfigStore('${dir.path}/llm.json');
+      await store.save({'enabled': false, 'allow_motion': true}); // an earlier version's file
+      await hub.llm.useStore(store);
+      Future<(int, Map<String, dynamic>)> set(Object b) => http('POST', hub.port, '/tools/config', body: b);
+      const before = {'allow_motion': true, 'allow_camera': false, 'allow_location': false};
+      expect(await http('GET', hub.port, '/tools/config').then((r) => r.$2), before);
+      expect((await set({'allow_camera': true, 'allow_motion': 'no'})).$1, 400);
+      expect((await set({'enabled': true})).$1, 400);
+      expect((await set([])).$1, 400);
+      expect(hub.llm.tools.permissions.toJson(), before);
+      expect(await set({'allow_camera': true}).then((r) => r.$2), {...before, 'allow_camera': true});
+      expect((await http('GET', hub.port, '/llm/config')).$2.keys.where((k) => k.startsWith('allow')), isEmpty);
+      expect((await http('POST', hub.port, '/llm/config', body: {'allow_motion': false})).$1, 400);
+      expect((await http('POST', hub.port, '/llm/config', body: {'language': 'en'})).$1, 200);
+      final saved = (await store.load())!; // kept whichever of the settings was saved last
+      expect((saved['allow_motion'], saved['allow_camera']), (true, true));
     });
 
     test('a required field cannot be left empty, and the LLM cannot be turned on without them', () async {
@@ -751,7 +859,7 @@ void main() {
       expect((await set({'enabled': true})).$2['message'], 'no address');
       expect((await set({'kind': 'openai', 'url': 'http://a.example/v1', 'model': ''})).$2['message'], 'no model');
       expect((await set({'kind': 'claude', 'model': 'm'})).$2['message'], 'no API key');
-      expect((await set({'stt': 'api'})).$2['message'], 'no speech-to-text address');
+      expect((await http('POST', hub.port, '/speech/config', body: {'source': 'api'})).$2['message'], 'no speech-to-text address');
       expect(hub.llm.config.url, '');
       expect((await set({'language': 'en'})).$1, 200); // unrelated settings can be changed
       expect((await set({'enabled': false})).$1, 200);
@@ -766,9 +874,10 @@ void main() {
       expect(c.apiKey, 'k');
       expect(c.patch({'url': 'https://b.example/v1'}), isNull);
       expect(c.apiKey, '');
-      expect(c.patch({'stt': 'api', 'stt_url': 'https://a.example/v1', 'stt_api_key': 'k'}), isNull);
-      expect(c.patch({'stt_url': 'https://b.example/v1'}), isNull);
-      expect(c.sttApiKey, '');
+      final sp = hub.speech.config;
+      expect(sp.patch({'source': 'api', 'url': 'https://a.example/v1', 'api_key': 'k'}), isNull);
+      expect(sp.patch({'url': 'https://b.example/v1'}), isNull);
+      expect(sp.apiKey, '');
       expect(c.patch({'kind': 'claude', 'url': '', 'model': 'm', 'api_key': 'k', 'enabled': true}), isNull);
       expect(c.patch({'api_key': ''}), isNull);
       expect((c.apiKey, c.enabled), ('', false));

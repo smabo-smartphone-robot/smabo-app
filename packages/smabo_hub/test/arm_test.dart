@@ -118,7 +118,7 @@ void main() {
     late Hub hub;
     setUp(() async {
       hub = await startHub();
-      expect(await hub.llm.change({'allow_motion': true}), isNull);
+      expect(await hub.llm.changePermissions({'allow_motion': true}), isNull);
     });
     tearDown(() => hub.stop());
     Future<ToolResult> call(String name, Map<String, dynamic> args) => hub.llm.tools.call(name, args, caller: 'test');
@@ -204,7 +204,7 @@ void main() {
       expect(no.ok, isTrue);
       expect((no.image, asked), (null, 0));
       expect(no.text, contains(ToolReason.cameraNotAllowed));
-      await hub.llm.change({'allow_camera': true});
+      await hub.llm.changePermissions({'allow_camera': true});
       final yes = await call(MotionTools.setGripper, {'open_percent': 20, 'photo': true});
       expect(yes.image!.data, 'AAAA');
       expect(yes.text, contains('20% open'));

@@ -1,25 +1,17 @@
-/// The conversation host's settings (which LLM, how far it may go) and where
-/// they are kept: smabo-app's settings on the phone, a JSON file on a PC
+/// The conversation host's settings (which LLM, how the conversation goes) and
+/// where they are kept: smabo-app's settings on the phone, a JSON file on a PC
 /// (`dart run smabo_hub --llm-config <file>`).
 library;
 
 import 'dart:convert';
 import 'dart:io';
 
+import 'http_json.dart';
 import 'llm_client.dart';
-import 'stt.dart';
 import 'senses.dart';
 import 'tools.dart';
 
 const llmKinds = ['openai', 'claude'];
-
-/// Where speech becomes text for the conversation host:
-///   phone      the phone's own recogniser (free; the default)
-///   api        the hub sends the recording to a transcription API ([Transcriber])
-///   extension  a program connected as an extension recognises it and sends
-///              `/speech/recognized`
-/// Only that source is answered, so one utterance is never answered twice.
-const sttSources = ['phone', 'api', 'extension'];
 
 class LlmConfig {
   /// The conversation host answers what the phone heard.
@@ -53,26 +45,6 @@ class LlmConfig {
 
   /// ja or en: the default prompt and what the robot says when the LLM fails.
   String language = 'ja';
-
-  /// One of [sttSources].
-  String stt = 'phone';
-
-  /// The transcription API (with [stt] `api`), e.g. https://api.openai.com/v1.
-  String sttUrl = '';
-  String sttModel = '';
-
-  /// Never sent back out, like [apiKey].
-  String sttApiKey = '';
-
-  /// Moving tools may be called (the LLM's and, through the MCP server, other hosts').
-  bool allowMotion = false;
-
-  /// The tool `look` may be called: the photo goes to the LLM's server.
-  bool allowCamera = false;
-
-  /// The tool `get_location` may be called: where the phone is goes to the
-  /// LLM's server.
-  bool allowLocation = false;
 
   static const defaultPrompts = {
     'ja': 'あなたは smabo（スマボ）という小さなロボットです。スマホが顔になっています。'
@@ -158,26 +130,14 @@ class LlmConfig {
         : OpenAiCompatible(url: effectiveUrl, model: model.trim(), apiKey: apiKey, timeout: timeout);
   }
 
-  /// Why speech cannot be sent to the transcription API as set, or null.
-  String? get sttProblem => stt == 'api' && sttUrl.trim().isEmpty ? 'no speech-to-text address' : null;
-
-  Transcriber transcriber() => Transcriber(
-      url: sttUrl.trim(), model: sttModel.trim(), apiKey: sttApiKey, language: language, timeout: Duration(seconds: timeoutS));
-
-  /// The key's last 4 characters, to tell which key is set (as OpenAI's and
-  /// others' dashboards show). Empty for keys under 12 characters, where 4 would
-  /// give away too much.
-  String get keyHint => _hint(apiKey);
-  static String _hint(String k) => k.length >= 12 ? k.substring(k.length - 4) : '';
-
   /// [withKey]: for saving; the REST API shows only whether a key is set and
-  /// its last 4 characters ([keyHint]).
+  /// its last 4 characters.
   Map<String, dynamic> toJson({bool withKey = false}) => {
         'enabled': enabled,
         'kind': kind,
         'url': url,
         'model': model,
-        if (withKey) 'api_key': apiKey else ...{'api_key_set': apiKey.isNotEmpty, 'api_key_hint': keyHint},
+        if (withKey) 'api_key': apiKey else ...{'api_key_set': apiKey.isNotEmpty, 'api_key_hint': keyHint(apiKey)},
         'max_steps': maxSteps,
         'timeout_s': timeoutS,
         'history_turns': historyTurns,
@@ -185,28 +145,13 @@ class LlmConfig {
         'system_prompt': systemPrompt,
         'thinking_expression': thinkingExpression,
         'language': language,
-        'stt': stt,
-        'stt_url': sttUrl,
-        'stt_model': sttModel,
-        'allow_motion': allowMotion,
-        'allow_camera': allowCamera,
-        'allow_location': allowLocation,
-        if (withKey) 'stt_api_key': sttApiKey else ...{'stt_api_key_set': sttApiKey.isNotEmpty, 'stt_api_key_hint': _hint(sttApiKey)},
       };
 
-  /// The server a key is for: a key is never sent to another one than it was entered for.
-  static String _origin(String url) {
-    final u = Uri.tryParse(url);
-    return u == null ? url : '${u.scheme}://${u.host}:${u.port}';
-  }
-
   /// Apply the fields present in [j]; an error message and no change when one
-  /// is wrong or a required one would be left empty:
+  /// is wrong or a required one would be left empty (turning it on, or changing
+  /// which LLM is called, needs [problem] to be null).
   ///
-  ///   * turning it on, or changing which LLM is called, needs [problem] to be null
-  ///   * changing the speech source or its API needs [sttProblem] to be null
-  ///
-  /// Moving [url] (or [sttUrl]) to another server without a new key drops the
+  /// Moving [url] to another server without a new key drops the
   /// saved key. Removing the key alone is always possible; it turns the
   /// conversation host off when the LLM cannot be called without it.
   String? patch(Map<String, dynamic> j) {
@@ -220,7 +165,7 @@ class LlmConfig {
         case 'kind':
           v is String && llmKinds.contains(v) ? next.kind = v : bad = llmKinds.join(' or ');
         case 'url':
-          if (v is String && (v.isEmpty || v.startsWith('http://') || v.startsWith('https://'))) {
+          if (v is String && isHttpUrlOrEmpty(v)) {
             next.url = v.trim();
           } else {
             bad = 'an http(s) URL';
@@ -243,42 +188,20 @@ class LlmConfig {
           v is String ? next.thinkingExpression = v.trim() : bad = 'a string';
         case 'language':
           v == 'ja' || v == 'en' ? next.language = v as String : bad = 'ja or en';
-        case 'stt':
-          v is String && sttSources.contains(v) ? next.stt = v : bad = sttSources.join(', ');
-        case 'stt_url':
-          if (v is String && (v.isEmpty || v.startsWith('http://') || v.startsWith('https://'))) {
-            next.sttUrl = v.trim();
-          } else {
-            bad = 'an http(s) URL';
-          }
-        case 'stt_model':
-          v is String ? next.sttModel = v.trim() : bad = 'a string';
-        case 'allow_motion':
-          v is bool ? next.allowMotion = v : bad = 'a boolean';
-        case 'allow_camera':
-          v is bool ? next.allowCamera = v : bad = 'a boolean';
-        case 'allow_location':
-          v is bool ? next.allowLocation = v : bad = 'a boolean';
-        case 'stt_api_key':
-          v is String ? next.sttApiKey = v.trim() : bad = 'a string';
-        case 'api_key_set' || 'api_key_hint' || 'stt_api_key_set' || 'stt_api_key_hint':
+        case 'api_key_set' || 'api_key_hint':
           break; // what GET shows; ignored
         default:
           return 'unknown field ${e.key}';
       }
       if (bad != null) return '${e.key} must be $bad';
     }
-    if (!j.containsKey('api_key') && _origin(next.effectiveUrl) != _origin(effectiveUrl)) next.apiKey = '';
-    if (!j.containsKey('stt_api_key') && _origin(next.sttUrl) != _origin(sttUrl)) next.sttApiKey = '';
+    if (!j.containsKey('api_key') && originOf(next.effectiveUrl) != originOf(effectiveUrl)) next.apiKey = '';
     final removesKey = j.length == 1 && j['api_key'] == '';
     if (removesKey) {
       if (next.problem != null) next.enabled = false;
     } else {
-      final turnsOn = j['enabled'] == true;
-      final llm = turnsOn || const ['kind', 'url', 'model', 'api_key'].any(j.containsKey);
-      final speech = turnsOn || const ['stt', 'stt_url', 'stt_model'].any(j.containsKey);
-      final missing = (llm ? next.problem : null) ?? (speech ? next.sttProblem : null);
-      if (missing != null) return missing;
+      final needed = j['enabled'] == true || const ['kind', 'url', 'model', 'api_key'].any(j.containsKey);
+      if (needed && next.problem != null) return next.problem;
     }
     applyUnchecked(next.toJson(withKey: true));
     return null;
@@ -299,13 +222,6 @@ class LlmConfig {
     systemPrompt = pick('system_prompt', systemPrompt);
     thinkingExpression = pick('thinking_expression', thinkingExpression);
     language = j['language'] == 'en' ? 'en' : (j['language'] == 'ja' ? 'ja' : language);
-    stt = sttSources.contains(j['stt']) ? j['stt'] as String : stt;
-    sttUrl = pick('stt_url', sttUrl);
-    sttModel = pick('stt_model', sttModel);
-    sttApiKey = pick('stt_api_key', sttApiKey);
-    allowMotion = pick('allow_motion', allowMotion);
-    allowCamera = pick('allow_camera', allowCamera);
-    allowLocation = pick('allow_location', allowLocation);
   }
 }
 

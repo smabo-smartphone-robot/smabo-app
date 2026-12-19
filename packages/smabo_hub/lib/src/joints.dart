@@ -125,7 +125,8 @@ class JointList {
     return JointList(out.values.toList(), on: on, arms: arms.values.toList());
   }
 
-  /// From the ESP32's settings: RC servos, which do not report where they are.
+  /// From the ESP32's settings: RC servos do not report where they are; for
+  /// servos that do, it adds `reads_position` when it sends its settings.
   static JointList fromEsp32(Map cfg) {
     final servos = cfg['servos'], modes = cfg['modes'];
     final js = servos is Map ? servos['joints'] : null;
@@ -152,6 +153,7 @@ class JointList {
       last: n('last_angle'),
       maxSpeed: speed == null || speed <= 0 ? null : speed, // 0: as fast as it can
       enabled: s['enabled'] != false,
+      readsPosition: s['reads_position'] == true,
     );
   }
 }
