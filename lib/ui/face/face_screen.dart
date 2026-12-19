@@ -151,9 +151,8 @@ class _FaceScreenState extends State<FaceScreen> {
         : null;
 
     return GestureDetector(
-      // Single tap: manual voice capture (fallback for "smabo").
-      // Double tap: reveal the hidden overlays.
-      onTap: () => state.startVoiceCapture(),
+      // Double tap: reveal the hidden overlays. (A single tap does nothing:
+      // listening starts with the wake word or the talk button.)
       onDoubleTap: () => state.pokeChrome(),
       child: Container(
         color: fc.backgroundColor,
@@ -272,12 +271,39 @@ class _FaceScreenState extends State<FaceScreen> {
                             state.toggleTts(!state.ttsEnabled);
                           },
                         ),
+                        const SizedBox(width: 8),
+                        _FeatureChip(
+                          icon: Icons.psychology_outlined,
+                          label: 'LLM',
+                          active: state.llmEnabled,
+                          onTap: () {
+                            state.pokeChrome();
+                            toggleLlm(context, state);
+                          },
+                        ),
                       ],
                     ),
                   ],
                 ),
               ),
             ),
+
+            // Talk button: listen now, without the wake word.
+            if (state.voiceEnabled && state.chromeVisible)
+              Positioned(
+                bottom: 112,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: TalkButton(
+                    listening: state.voiceState == VoiceState.recognizing,
+                    onPressed: () {
+                      state.pokeChrome();
+                      state.startVoiceCapture();
+                    },
+                  ),
+                ),
+              ),
 
             // Voice feedback: prompt the wake word, or show that we're listening
             // to the utterance (recognised on the phone, or recorded to send outside).
@@ -305,6 +331,52 @@ class _FaceScreenState extends State<FaceScreen> {
   }
 }
 
+/// Turn the LLM on (after saying that it may cost money) or off.
+Future<void> toggleLlm(BuildContext context, AppState state) async {
+  final on = !state.llmEnabled;
+  if (on) {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr('Turn on the LLM?')),
+        content: Text(tr('What you say to smabo is sent to the LLM. If an outside service is set, '
+            'you may be charged for each use.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Turn on'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+  }
+  final error = await state.setLlmEnabled(on);
+  if (error == null || !context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(error == 'no hub' ? tr('Not accepting connections') : tr('The LLM is not set up yet')),
+      content: error == 'no hub'
+          ? null
+          : Text(tr('Open smabo-web, fill in "LLM" in the Config tab and save it.')),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('OK')))],
+    ),
+  );
+}
+
+/// Starts listening when pressed.
+class TalkButton extends StatelessWidget {
+  const TalkButton({super.key, required this.listening, required this.onPressed});
+  final bool listening;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+        icon: Icon(listening ? Icons.hearing : Icons.mic),
+        label: Text(listening ? tr('Listening') : tr('Talk')),
+        onPressed: listening ? null : onPressed,
+      );
+}
+
 /// A small pill toggle used on the face screen to switch a feature on/off.
 /// When [active] the pill is tinted (cyan); when off it is dimmed.
 class _FeatureChip extends StatelessWidget {
@@ -322,13 +394,15 @@ class _FeatureChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? Colors.cyanAccent : Colors.white38;
+    final color = active ? Colors.cyanAccent : Colors.white70;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.white10,
+          // a dark base: the chips overlap the white of the eyes
+          color: Color.alphaBlend(
+              active ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.white10, Colors.black87),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: active ? Colors.cyanAccent.withValues(alpha: 0.6) : Colors.white24,

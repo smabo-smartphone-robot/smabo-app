@@ -9,6 +9,10 @@ import 'dart:convert';
 class CommandTopics {
   static const sayResult = '/speech/say/result';
   static const expressionResult = '/expression/result';
+
+  /// The hub's LLM asks for a photo; the answer stays in the hub.
+  static const snapshot = '/camera/snapshot';
+  static const snapshotResult = '/camera/snapshot/result';
 }
 
 class CommandStatus {
@@ -26,6 +30,7 @@ class CommandReason {
   static const preempted = 'preempted';
   static const stopped = 'stopped';
   static const unknownName = 'unknown_name';
+  static const cameraOff = 'camera_off';
 }
 
 /// A parsed goal: its id and arguments.
@@ -59,6 +64,16 @@ class CommandGoal {
 /// The result message for [id].
 Map<String, dynamic> commandResult(String id, String status, [String? reason]) => {
       'data': jsonEncode({'id': id, 'status': status, 'reason': ?reason}),
+    };
+
+/// The photo ([jpeg]) answering the `/camera/snapshot` goal [id].
+Map<String, dynamic> snapshotResult(String id, List<int> jpeg) => {
+      'data': jsonEncode({
+        'id': id,
+        'status': CommandStatus.succeeded,
+        'mime': 'image/jpeg',
+        'data': base64Encode(jpeg),
+      }),
     };
 
 /// Why [text] is not read aloud, or null when it is.

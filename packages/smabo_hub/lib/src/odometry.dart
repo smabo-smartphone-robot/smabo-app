@@ -2,10 +2,12 @@
 ///
 /// Pure: [Odometry.integrate] returns plain values; frames.dart turns them
 /// into a rosbridge `/odom` frame. Wheel geometry, covariance and frame names
-/// come from the ESP32 config snapshot ([Odometry.updateConfig]).
+/// come from the robot's base ([Odometry.base], base.dart).
 library;
 
 import 'dart:math' as math;
+
+import 'base.dart';
 
 const _big = 1e6; // variance for unmeasured DoF (z, roll, pitch)
 
@@ -47,16 +49,12 @@ class OdomResult {
 
 class Odometry {
   double x = 0, y = 0, theta = 0;
-  Map _cfg = const {};
-
-  /// Sync wheel geometry / covariance / frame names from an ESP32 config.
-  void updateConfig(Map esp32Cfg) => _cfg = esp32Cfg;
+  Base base = const Base();
 
   /// Integrate one wheel-velocity sample (m/s, s); null if [dt] <= 0.
   OdomResult? integrate(double vLeft, double vRight, double dt) {
     if (dt <= 0) return null;
-    final dc = _cfg['dc'];
-    final sep = dc is Map ? _num(dc, 'wheel_separation', 0.13) : 0.13;
+    final sep = base.wheelSeparation ?? 0.13;
     final dL = vLeft * dt, dR = vRight * dt;
     final dCenter = (dL + dR) / 2.0;
     final dTheta = (dR - dL) / sep;
@@ -64,12 +62,11 @@ class Odometry {
     y += dCenter * math.sin(theta + dTheta / 2.0);
     theta += dTheta;
     theta = math.atan2(math.sin(theta), math.cos(theta));
-    final enc = _cfg['encoder'] is Map ? _cfg['encoder'] as Map : const {};
     return OdomResult(
       x, y, theta, dCenter / dt, dTheta / dt,
-      enc['covariance'] is Map ? enc['covariance'] as Map : const {},
-      enc['odom_frame'] is String ? enc['odom_frame'] as String : 'odom',
-      enc['base_frame'] is String ? enc['base_frame'] as String : 'base_link',
+      base.covariance,
+      base.odomFrame ?? 'odom',
+      base.baseFrame ?? 'base_link',
     );
   }
 }

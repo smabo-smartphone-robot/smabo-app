@@ -43,6 +43,8 @@ dependencies:
 
   # Persistent settings
   shared_preferences: ^2.3.0
+  # The LLM's API keys (Android Keystore / iOS Keychain)
+  flutter_secure_storage: ^11.2.0
 
   # The hub (ESP32 and browsers connect to the phone); pure Dart, also runs on a PC
   smabo_hub:

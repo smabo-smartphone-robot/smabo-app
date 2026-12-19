@@ -11,6 +11,7 @@ import '../core/models/face_config.dart';
 import '../core/models/face_expression.dart';
 import '../core/models/face_schema.dart';
 import '../core/models/phone_config.dart';
+import '../core/vision/snapshot.dart';
 import '../core/wire/commands.dart';
 import '../core/wire/ros_compat.dart';
 import '../core/wire/ws_client.dart';
@@ -33,7 +34,11 @@ part 'app_state_expressions.dart';
 class AppState extends ChangeNotifier {
   AppState() {
     connections = ConnectionManager();
-    hub = HubService(log: _addLog, onChange: _notify);
+    hub = HubService(log: _addLog, onChange: _notify)
+      ..onLlmChanged = () {
+        _applySpeechRoute();
+        notifyListeners();
+      };
     sensors = SensorService(_publishToServer);
     webrtc = WebRtcService(_publishToServer, onChange: _notify);
     vision = VisionService(
@@ -164,6 +169,7 @@ class AppState extends ChangeNotifier {
 
     _applyOdom();
     await hub.start();
+    _applySpeechRoute(); // the LLM settings were read as the hub started
     connections.applySettings(settings);
     await _startConfigServer();
     await _initVoice();
@@ -330,8 +336,8 @@ class AppState extends ChangeNotifier {
       case '/vision/config':
         vision.handleConfig(m.msg);
         break;
-      case '/config':
-        vision.handleEsp32Config(m.msg);
+      case '/joints':
+        vision.handleJoints(m.msg);
         break;
       case '/joint_states':
         vision.handleJointStates(m.msg);
@@ -339,6 +345,10 @@ class AppState extends ChangeNotifier {
       case RosTopics.faceExpression:
         final goal = CommandGoal.parse(m.msg);
         if (goal != null) _setExpressionWithResult(goal.text('name'), goal.id);
+        break;
+      case CommandTopics.snapshot:
+        final goal = CommandGoal.parse(m.msg);
+        if (goal != null) _takeSnapshot(goal.id);
         break;
       case '/webrtc/answer':
         webrtc.handleAnswer(m.msg);
@@ -446,6 +456,23 @@ class AppState extends ChangeNotifier {
     result(CommandStatus.succeeded);
   }
 
+  /// `/camera/snapshot`: one photo for the hub's LLM, while the camera is on.
+  Future<void> _takeSnapshot(String id) async {
+    void fail(String status, String reason) =>
+        _publishToServer(CommandTopics.snapshotResult, commandResult(id, status, reason));
+    if (!webrtc.isActive) return fail(CommandStatus.rejected, CommandReason.cameraOff);
+    try {
+      final still = await webrtc.captureFrame();
+      final jpeg = still == null ? null : await snapshotInBackground(still);
+      if (jpeg == null) return fail(CommandStatus.aborted, 'no picture came from the camera');
+      _addLog('📷 A photo was taken for the LLM');
+      _publishToServer(CommandTopics.snapshotResult, snapshotResult(id, jpeg));
+    } catch (e) {
+      _addLog('⚠️ camera: $e');
+      fail(CommandStatus.aborted, 'the photo could not be taken');
+    }
+  }
+
   /// Whether a program outside the phone (an extension, e.g. smabo-ros) is
   /// connected (from `/server/info`).
   bool _extConnected = false;
@@ -463,8 +490,14 @@ class AppState extends ChangeNotifier {
   /// Speech is recognised here, or recorded instead when the audio goes
   /// outside (the mic serves one at a time; with the text too, the recording
   /// is recognised afterwards). The text goes outside unless withheld at the hub.
+  ///
+  /// The LLM's speech source (smabo-web's Config tab) records too: `api` (the
+  /// hub sends the recording to a transcription API) and `extension` (an
+  /// extension recognises it, so the recording goes to it even without
+  /// [AppSettings.sendAudio]).
   void _applySpeechRoute() {
-    speech.recordAudio = settings.sendAudio && _extConnected;
+    final stt = hub.llmStt;
+    speech.recordAudio = (settings.sendAudio && _extConnected) || stt == 'api' || (stt == 'extension' && _extConnected);
     speech.recognizeRecording = settings.sendText;
     _applyWithheld();
   }
@@ -477,6 +510,7 @@ class AppState extends ChangeNotifier {
 
   void _applyWithheld() => hub.extWithheld = {
         if (!settings.sendText) '/speech/recognized',
+        if (!settings.sendAudio && hub.llmStt != 'extension') '/speech/audio',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
         if (!settings.sendOdom) '/odom',
         if (!settings.sendWheelVel) '/wheel_vel',
@@ -524,19 +558,27 @@ class AppState extends ChangeNotifier {
     _publishToServer('/speech/recognized', {'data': text});
   }
 
-  /// A recorded utterance (base64 WAV) for the extension's STT
-  /// (only with [AppSettings.sendAudio] while one is connected).
+  /// A recorded utterance (base64 WAV) for speech recognition outside the
+  /// phone: an extension's (with [AppSettings.sendAudio] while one is
+  /// connected, or the LLM's speech source `extension`) or the hub's
+  /// transcription API (the LLM's speech source `api`).
   ///
-  /// Shape is audio_common_msgs/AudioData ({ data: uint8[] }); over rosbridge a
+  /// Shape is smabo_interfaces/SpeechAudio (the hub adds the id when the LLM
+  /// waits for the text); over rosbridge a
   /// uint8[] is a base64 string. The WAV header is self-describing (format /
   /// sample rate / channels), so no extra fields are needed.
   void _onSpeechAudio(String base64Wav) {
-    _addLog('🎤 Sending recorded audio to the extension (${base64Wav.length} B)');
+    _addLog('🎤 Sending recorded audio (${base64Wav.length} B)');
     _publishToServer(RosTopics.speechAudio, {'data': base64Wav});
   }
 
-  /// Manually start command capture (skips the wake word) — wired to a tap on
-  /// the face as a guaranteed fallback when the spoken trigger misses.
+  bool get llmEnabled => hub.llmEnabled;
+
+  /// Turn the LLM on or off; why it could not be, or null ([HubService.setLlmEnabled]).
+  Future<String?> setLlmEnabled(bool on) => hub.setLlmEnabled(on);
+
+  /// Manually start command capture (skips the wake word) — wired to the
+  /// face screen's talk button, a fallback when the spoken trigger misses.
   void startVoiceCapture() {
     if (!settings.voiceEnabled) return;
     speech.triggerRecognition();

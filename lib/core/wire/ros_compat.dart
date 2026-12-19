@@ -35,7 +35,7 @@ class RosTopics {
   static const speechRecognized = '/speech/recognized';
   static const speechSay = '/speech/say';
 
-  /// Recorded utterance sent outside (audio_common_msgs/AudioData:
+  /// Recorded utterance sent outside (smabo_interfaces/SpeechAudio:
   /// `{data: <base64 WAV>}`); a program outside the phone may recognise it
   /// and publish the text on [speechRecognized].
   static const speechAudio = '/speech/audio';
