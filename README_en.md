@@ -39,13 +39,17 @@ flowchart LR
 
 ## Features
 
+| Expressions and speech | The face screen | Face settings |
+|---|---|---|
+| ![Expressions and speech](docs/images/face.gif) | ![The face screen](docs/images/face_en.webp) | ![Face settings](docs/images/face_settings_en.webp) |
+
 | Feature | Description |
 |---------|-------------|
 | **Server** | The WebSocket (`:9090`, rosbridge v2.0 compatible) that the ESP32, smabo-web and programs outside the phone connect to. smabo-web's pages are served on the same port. Found as `smabo-app.local` (mDNS). The server stops when the phone sleeps, so the screen stays on while the app is in front |
 | **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/expression` (JSON with an id and the expression's name; the result on `/expression/result`) switches the expression; `/look_at` (PoseStamped) moves the gaze |
 | **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) |
 | **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
-| **Voice input** | After the wake word "smabo" (or tapping the screen), the phone turns what is said into text and sends it on `/speech/recognized` |
+| **Voice input** | After the wake word "smabo" (or the Talk button on the face screen), the phone turns what is said into text and sends it on `/speech/recognized` |
 | **Speech** | Receives `/speech/say` (JSON with an id and the text), reads it aloud with TTS and shows a speech bubble. The result (finished, not spoken …) goes to `/speech/say/result` |
 | **Odometry** | Works out the pose and heading from the ESP32's wheel speeds (`/wheel_vel`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
 | **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry, wheel speeds. Sending the raw data (audio, video, wheel speeds) instead of the phone's results lets the program outside process it itself |
@@ -159,9 +163,95 @@ Expressions can also be edited on the same port. smabo-web's "Edit expressions" 
 
 As in the app's editor, when both eyes are shared (`per_eye: false`) the right eye is a copy of the left; turning `per_eye` on starts from a copy of the left eye. When you change the schema, regenerate `test/face_schema.json` with `UPDATE_FACE_SCHEMA=1 flutter test test/face_schema_test.dart`.
 
+### LLM and MCP
+
+The hub (`packages/smabo_hub`) has three parts for LLMs, the same in the phone's hub and in a hub on a PC (`dart run smabo_hub`):
+
+- **The tool layer**: every tool an LLM uses goes through it. It checks that the tool exists and that the arguments fit, logs the call, runs it and returns the result. smabo's own tools are listed below; tools added by extensions go through the same layer
+- **The conversation host**: it gives what it heard, or text sent to it, to the LLM, runs the tools the LLM picks through the tool layer, and reads the answer aloud. Each answer goes to smabo-web and extensions on `/llm/reply`. Off by default. So that a paid LLM is not called without end, it answers at most 10 times a minute with at most 3 waiting (the rest come back with `ok: false`)
+- **The MCP server**: `/mcp` on the hub's port (Streamable HTTP). LLM hosts outside (Claude Code, Gemini CLI, LM Studio …) can use the same tools
+
+**The MCP tools** (the hub's own. The conversation host's LLM uses the same ones except `say`: its answer is read aloud anyway)
+
+| Tool | Arguments | What it does | When it can be used |
+|---|---|---|---|
+| `say` | `text` | Speak | The app is connected |
+| `set_expression` | `name` | Change the expression | The app is connected |
+| `get_status` | none | Read the connections, parts, servo angles, the arm's tip and the odometry | Always |
+| `get_distances` | none | Read the distances in eight directions, and the distance sensors | A LiDAR or a distance sensor sends data |
+| `get_posture` | none | Read how the phone is held and whether it is being moved | The app's IMU is on |
+| `look` | none | Take a photo with the camera | "See the camera" is allowed and the camera is on |
+| `get_detections` | none | Read what the image processing finds | Same, with the image processing on too |
+| `get_location` | none | Read the GPS position | "Know the position" is allowed and the GPS has sent one |
+| `move` | `distance_m` | Drive straight | "Move the robot" is allowed and the drive is on |
+| `turn` | `angle_deg` | Turn on the spot | Same |
+| `move_servo` | `joint`, `angle_deg` | Move one servo | "Move the robot" is allowed and the servos are on |
+| `move_arm` | `forward_m`, `left_m`, `up_m`, `photo` | Move the tip of the arm | Same, and the arm's shape is known |
+| `set_gripper` | `open_percent`, `photo` | Open and close the gripper | Same |
+| `stop` | none | Stop at once | A tool that moves the robot can be used |
+
+With two or more arms, `move_arm` and `set_gripper` also need `arm` (which one). The tools smabo-ros adds are in [smabo-ros's README](https://github.com/smabo-smartphone-robot/smabo-ros#readme), under "Tools for the LLM".
+
+Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)" (the hub's `GET/POST /llm/config`). Each section takes effect with its Save button and cannot be saved while a required field is empty. The LLM button on smabo-app's face screen also turns it on and off.
+
+| Setting | What it is |
+|---|---|
+| Kind | OpenAI-compatible (OpenAI, Gemini's OpenAI-compatible address, Ollama, LM Studio …) or Claude (Messages API) |
+| Address, model, API key | e.g. `http://<PC>:11434/v1` for Ollama. The API key is kept in the hub and never sent back (only whether one is set, `api_key_set`, and its last 4 characters to tell keys apart, `api_key_hint`; none for keys under 12 characters). Changing the address to another server removes the saved key, so a key is never sent to another server |
+| Test | `POST /llm/test`: a short exchange that calls `get_status` |
+| Move the robot (`allow_motion`) | Off by default. Tools that move the robot, extensions' too, can be used only while it is on |
+| See the camera (`allow_camera`) | Off by default. `look` can be used while it is on and the app's camera is on, and `get_detections` while the image processing is on too |
+| Know the position (`allow_location`) | Off by default. `get_location` can be used while it is on and the app's GPS is on |
+| Where speech is recognized | The phone (default: the OS's recogniser, free), an outside service (the phone records what follows the wake word and the hub sends it to an API shaped like OpenAI's `/audio/transcriptions`) or an extension (the recording goes to it on `/speech/audio`; it answers on `/speech/recognized` with the recording's `id`, once within 60 seconds, or with an `error`). Wherever it is recognised, the LLM gets text. Only the chosen source is answered, so nothing is answered twice |
+
+**Rules for moving** (kept in the hub, outside the LLM)
+
+- Up to 1 m or 360° at a time, at 0.15 m/s and 1.0 rad/s; servos at 60°/s within the joints' limits. One moving tool at a time
+- Distance and angle are measured by the wheel encoders. Without them they are estimated from the time, and the result says so
+- It stops on "stop" and the like (at once, without the LLM), when someone drives from the browser, when the permission is turned off, when the ESP32 is gone, when the wheels do not turn, and on a timeout
+- `move_arm` moves the tip of the arm by metres forward, left and up from where it is (up to 20 cm each way at a time, the tip at 10 cm/s at most). When the tip cannot get there the arm does not move, and the nearest place is told. It does not go into the robot's own body either. Which way the gripper points cannot be chosen. `set_gripper` takes how many percent to open; whether it holds something cannot be told
+- The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joints`. With an ESP32 whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
+- With `photo`, `move_arm` and `set_gripper` also give a photo taken after the move (needs "See the camera"). As smabo is normally put together, the phone's camera may not see the tip
+- With a LiDAR or a distance sensor, `move` stops about 10 cm before an obstacle. Without one it does not, and the result says that nothing looked. Only things at a sensor's height and in its direction are seen. `turn` and `move_arm` do not look for obstacles. You can add distance sensors yourself ([smabo-esp32's README](https://github.com/smabo-smartphone-robot/smabo-esp32/blob/main/README_en.md#adding-a-sensor))
+- It does not go around obstacles. Nav2 does for smabo-ros's `go_to_place` and the like
+
+**Camera**: only when the LLM calls `look`, the camera's current frame is scaled down (768px at most) and given to it. The picture is kept for that exchange only and not saved.
+
+**Tools that read the sensors** (they change no sensor and no setting)
+
+- `get_detections`: what the image processing (the Vision tab) finds now: AR marker numbers, QR texts, a colour or faces, whichever one kind a person chose. It gives the place in the picture and the angle from the camera (positive is left, as in `turn`), not the distance
+- `get_distances`: the nearest thing the LiDAR sees in eight directions, 45° each (front, front left, left, back left, back, back right, right, front right). It sees only at the LiDAR's height and misses steps and glass. Each distance sensor's reading is added
+- `get_posture`: which way the phone's screen faces (ahead, the ceiling, the floor …), which edge is up, how far it leans sideways, and whether it is still or being moved, from the last second of the IMU. It tells how the phone is held, not the body, and not the compass direction
+- `get_location`: the GPS latitude and longitude, how far off they may be and how long ago they were measured. A position older than 60 seconds is not given. It goes to the LLM's service and stays in the conversation until its history is cleared
+- Except for the position, none uses data older than 2.5 seconds; they say why they cannot read instead
+- A small LLM (such as Ollama's `qwen2.5:7b`) may answer with a made-up distance or place without calling the tool. Do not rely on its answers for safety
+
+**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the hub, so it works with older ESP32 firmware and other robots too. The state of the servo board is known only when the ESP32 has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
+
+**Where the API key is kept**: on the phone, encrypted with Android's Keystore or iOS's Keychain; a key that an earlier version kept as plain text is moved on the first start. In a hub on a PC, in the file, readable by its owner only.
+
+Connecting an LLM host outside (Claude Code, for example):
+
+```bash
+claude mcp add --transport http smabo http://<hub address>:9090/mcp
+```
+
+Claude Desktop's and claude.ai's custom connectors connect from Anthropic's cloud, so they cannot reach a hub inside your LAN directly.
+
+**Talking in text**: text can go to the conversation host without speech; it continues the same conversation.
+
+- smabo-web: the LLM tab
+- HTTP: `POST /llm/chat` with `{"text": "…", "speak": true}` (`speak` false: not read aloud); the answer `{"input", "via", "text", "ok", "error"?}` comes back
+- Extensions (such as smabo-ros): send text on `/ext/llm/input` and read the answers on `/llm/reply`
+
+**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending tool definitions (the same shape as MCP's) on `/ext/tools`. A call arrives on `/tool/call`; answer on `/ext/tool/result` with the same id. The tools go away when the program disconnects. `/tool/cancel` arrives when a call must end early. See smabo-protocol's README.
+
+When the hub runs on a PC, `--llm-config <file>` says where the settings are kept (the file is made readable by its owner only).
+
 ### Who can connect
 
 The server has no pairing or password: any device on the same Wi-Fi can connect.
+The same goes for the LLM settings (writing the API key included) and the MCP server.
 Do not use it on a network shared with people you do not know.
 
 ---

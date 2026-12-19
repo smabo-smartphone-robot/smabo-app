@@ -36,7 +36,7 @@ enum VoiceState { idle, listeningForWake, recognizing }
 /// Wake-word matching is fuzzy because a Japanese recogniser transcribes
 /// "smabo" as katakana (e.g. スマホ / スマボ), not the latin word — so we match
 /// against a set of variants. A spoken trigger is best-effort; [triggerRecognition]
-/// provides a guaranteed manual fallback (e.g. tapping the face).
+/// provides a guaranteed manual fallback (the face screen's talk button).
 class SpeechService {
   final SpeechToText _stt = SpeechToText();
   // Recreated per utterance and fully disposed afterwards: that releases the

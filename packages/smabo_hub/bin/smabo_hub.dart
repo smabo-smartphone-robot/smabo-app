@@ -1,8 +1,12 @@
 /// Run the smabo hub on a PC (development, smabo-sim, or a robot without a phone app).
 ///
 ///   dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web <smabo-web/dist or smabo-web-x.y.z.zip>] [--no-odom]
+///                      [--llm-config <file.json>]
 ///
 /// --no-odom: do not work out /odom from /wheel_vel (as the app's "Compute odometry" off).
+/// --llm-config: where the LLM settings (smabo-web's Config tab, POST /llm/config)
+///   are kept; made readable by its owner only, as it holds the API key.
+///   Without it the settings last until the hub stops.
 library;
 
 import 'dart:io';
@@ -16,13 +20,16 @@ Future<void> main(List<String> args) async {
   }
 
   if (args.contains('-h') || args.contains('--help')) {
-    stdout.writeln('usage: dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web DIR|ZIP] [--no-odom]');
+    stdout.writeln('usage: dart run smabo_hub [--port 9090] [--host 0.0.0.0] [--web DIR|ZIP] [--no-odom] '
+        '[--llm-config FILE]');
     return;
   }
   final port = int.parse(opt('--port') ?? '9090');
   final host = opt('--host') ?? '0.0.0.0';
   final hub = Hub(web: opt('--web') == null ? null : WebFiles.open(opt('--web')!));
   hub.odomEnabled = !args.contains('--no-odom');
+  final llmConfig = opt('--llm-config');
+  if (llmConfig != null) await hub.llm.useStore(FileLlmConfigStore(llmConfig));
   await hub.start(address: host, port: port);
   ProcessSignal.sigint.watch().listen((_) async {
     await hub.stop();

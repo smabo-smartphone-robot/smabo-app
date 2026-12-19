@@ -89,12 +89,11 @@ class VisionService {
     await p.setString(_prefsKey, jsonEncode(config.toJson()));
   }
 
-  /// ESP32 `/config` (std_msgs/String JSON): the joints that exist.
-  void handleEsp32Config(Map<String, dynamic> msg) {
+  /// `/joints` (std_msgs/String JSON): the joints that exist.
+  void handleJoints(Map<String, dynamic> msg) {
     try {
-      final cfg = jsonDecode(msg['data'] as String);
-      final joints = cfg is Map ? (cfg['servos'] is Map ? cfg['servos']['joints'] : null) : null;
-      if (joints is Map) _joints = joints.keys.cast<String>().toSet();
+      final joints = (jsonDecode(msg['data'] as String) as Map)['joints'] as List;
+      _joints = {for (final j in joints) (j as Map)['name'] as String};
     } catch (_) {}
   }
 
@@ -102,7 +101,9 @@ class VisionService {
   void handleJointStates(Map<String, dynamic> msg) {
     final names = msg['name'], pos = msg['position'];
     if (names is! List || pos is! List) return;
+    // only the joints this message has: each device sends its own
     _jointAngles = {
+      ..._jointAngles,
       for (var i = 0; i < names.length && i < pos.length; i++)
         if (pos[i] is num) names[i] as String: (pos[i] as num).toDouble()
     };

@@ -9,12 +9,12 @@ class ProtocolTables {
   static const publish = <String, String>{
     '/imu/data': 'sensor_msgs/msg/Imu',
     '/gps/fix': 'sensor_msgs/msg/NavSatFix',
-    '/speech/audio': 'audio_common_msgs/msg/AudioData',
+    '/speech/audio': 'smabo_interfaces/msg/SpeechAudio',
     '/webrtc/offer': 'std_msgs/msg/String',
     '/webrtc/app_ice': 'std_msgs/msg/String',
     '/phone/config': 'std_msgs/msg/String',
     '/phone/config_url': 'std_msgs/msg/String',
-    '/speech/recognized': 'std_msgs/msg/String',
+    '/speech/recognized': 'smabo_interfaces/msg/SpeechText',
     '/webrtc/web_offer': 'std_msgs/msg/String',
     '/vision/config': 'std_msgs/msg/String',
     '/vision/detections': 'vision_msgs/msg/Detection2DArray',
@@ -24,6 +24,7 @@ class ProtocolTables {
     '/hello': 'std_msgs/msg/String',
     '/speech/say/result': 'std_msgs/msg/String',
     '/expression/result': 'std_msgs/msg/String',
+    '/camera/snapshot/result': 'std_msgs/msg/String',
   };
 
   /// Canonical topics the app reads, with types.
@@ -31,6 +32,7 @@ class ProtocolTables {
     '/expression': 'std_msgs/msg/String',
     '/look_at': 'geometry_msgs/msg/PoseStamped',
     '/speech/say': 'std_msgs/msg/String',
+    '/camera/snapshot': 'std_msgs/msg/String',
     '/webrtc/answer': 'std_msgs/msg/String',
     '/webrtc/preview': 'std_msgs/msg/String',
     '/webrtc/web_answer': 'std_msgs/msg/String',
@@ -38,6 +40,7 @@ class ProtocolTables {
     '/vision/config': 'std_msgs/msg/String',
     '/config': 'std_msgs/msg/String',
     '/joint_states': 'sensor_msgs/msg/JointState',
+    '/joints': 'std_msgs/msg/String',
     '/server/info': 'std_msgs/msg/String',
   };
 }

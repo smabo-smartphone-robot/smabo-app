@@ -61,8 +61,35 @@ String odom(OdomResult r) {
   });
 }
 
+/// Where a `/odom` message says the robot is (x, y, heading), or null.
+(double, double, double)? poseOf(Map msg) {
+  final pose = msg['pose'] is Map ? (msg['pose'] as Map)['pose'] : null;
+  if (pose is! Map || pose['position'] is! Map || pose['orientation'] is! Map) return null;
+  double n(Object? v) => v is num ? v.toDouble() : 0.0;
+  final p = pose['position'] as Map, q = pose['orientation'] as Map;
+  final (x, y, z, w) = (n(q['x']), n(q['y']), n(q['z']), n(q['w']));
+  return (n(p['x']), n(p['y']), math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)));
+}
+
 /// A zero `/cmd_vel` (stops the robot).
-String stopFrame() => pub('/cmd_vel', {
-      'linear': {'x': 0.0, 'y': 0.0, 'z': 0.0},
-      'angular': {'x': 0.0, 'y': 0.0, 'z': 0.0},
+String stopFrame() => twist(0, 0);
+
+/// `/cmd_vel`: forward speed (m/s) and turning speed (rad/s, positive to the left).
+String twist(double forward, double turn) => pub('/cmd_vel', {
+      'linear': {'x': forward, 'y': 0.0, 'z': 0.0},
+      'angular': {'x': 0.0, 'y': 0.0, 'z': turn},
+    });
+
+/// `/servo/command`: one joint to [rad], now.
+String servo(String joint, double rad) => servos({joint: rad});
+
+/// `/servo/command`: several joints, now.
+String servos(Map<String, double> to) => pub('/servo/command', {
+      'joint_names': to.keys.toList(),
+      'points': [
+        {
+          'positions': to.values.toList(),
+          'time_from_start': {'sec': 0, 'nanosec': 0}
+        }
+      ],
     });

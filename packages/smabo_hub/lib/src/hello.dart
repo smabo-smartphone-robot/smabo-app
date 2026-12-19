@@ -9,16 +9,20 @@ import 'frames.dart' as frames;
 import 'protocol.g.dart';
 
 class Hello {
-  Hello(this.protocol, this.client, this.version);
+  Hello(this.protocol, this.client, this.version, [this.program]);
   final int? protocol;
   final String? client;
   final String? version;
+
+  /// The same in both connections of a program that is a device and an extension.
+  final String? program;
 
   factory Hello.parse(Map<String, dynamic> frame) {
     final d = frames.dataJson(frame);
     return Hello(d['protocol'] is int ? d['protocol'] as int : null,
         d['client'] is String ? d['client'] as String : null,
-        d['version'] is String ? d['version'] as String : null);
+        d['version'] is String ? d['version'] as String : null,
+        d['program'] is String ? d['program'] as String : null);
   }
 
   bool get compatible => protocol == HubTables.version;

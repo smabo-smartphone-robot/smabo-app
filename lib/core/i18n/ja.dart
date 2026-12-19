@@ -52,6 +52,15 @@ const ja = <String, String>{
   'Follow': '追従',
   'Bubble': '吹き出し',
   'Speak': '読み上げ',
+  'Talk': '話しかける',
+  'Listening': '聞いています',
+  'Turn on the LLM?': 'LLM を ON にしますか？',
+  'What you say to smabo is sent to the LLM. If an outside service is set, you may be charged for each use.':
+      'smabo に話しかけた内容を LLM に送信します。外部サービスを設定している場合、使った分だけ課金される可能性があります。',
+  'Turn on': 'ON にする',
+  'The LLM is not set up yet': 'LLM がまだ設定されていません',
+  'Open smabo-web, fill in "LLM" in the Config tab and save it.':
+      'smabo-web の「設定」タブの「LLM（会話と MCP）」で、必須項目を入力して保存してください。',
   '🎤 Listening…': '🎤 録音中…',
   'Say "{word}"': '「{word}」と話しかけてください',
   // Face settings

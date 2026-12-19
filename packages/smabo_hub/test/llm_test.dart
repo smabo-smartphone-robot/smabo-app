@@ -1,0 +1,825 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:smabo_hub/smabo_hub.dart';
+import 'package:test/test.dart';
+
+import 'helpers.dart';
+
+Map<String, dynamic> data(Map<String, dynamic> frame) =>
+    (jsonDecode((frame['msg'] as Map)['data'] as String) as Map).cast<String, dynamic>();
+
+Map<String, dynamic> tool(String name, {Map<String, dynamic>? meta, Map<String, dynamic>? props}) => {
+      'name': name,
+      'description': 'test tool $name',
+      'inputSchema': {'type': 'object', 'properties': props ?? {}},
+      if (meta != null) '_meta': meta,
+    };
+
+Map<String, dynamic> toolsFrame(List<Object> defs) => pub('/ext/tools', {'data': jsonEncode(defs)});
+
+/// The first frame on [topic] (waits up to 2 s).
+Future<Map<String, dynamic>> waitFor(TestWs c, String topic) async {
+  for (var i = 0; i < 100; i++) {
+    final i0 = c.inbox.indexWhere((f) => f['topic'] == topic);
+    if (i0 >= 0) return c.inbox.removeAt(i0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  throw StateError('no $topic');
+}
+
+/// A fake LLM: answers each request with the next of [replies] and keeps what was asked.
+class FakeLlm {
+  FakeLlm(this.replies);
+  final List<Map<String, dynamic>> replies;
+  final requests = <(Map<String, String>, Map<String, dynamic>)>[];
+  late HttpServer server;
+  int get port => server.port;
+
+  Future<void> start() async {
+    server = await HttpServer.bind('127.0.0.1', 0);
+    server.listen((req) async {
+      final body = (jsonDecode(await utf8.decodeStream(req)) as Map).cast<String, dynamic>();
+      final headers = <String, String>{};
+      req.headers.forEach((k, v) => headers[k] = v.join(','));
+      requests.add((headers, body));
+      final reply = replies.isEmpty ? <String, dynamic>{} : replies.removeAt(0);
+      req.response.statusCode = reply['_status'] as int? ?? 200;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode(reply..remove('_status')));
+      await req.response.close();
+    });
+  }
+
+  Future<void> close() => server.close(force: true);
+}
+
+Map<String, dynamic> openAiText(String text) => {
+      'choices': [
+        {
+          'message': {'role': 'assistant', 'content': text}
+        }
+      ]
+    };
+
+Map<String, dynamic> openAiCall(String name, Map<String, dynamic> args, {String text = ''}) => {
+      'choices': [
+        {
+          'message': {
+            'role': 'assistant',
+            'content': text.isEmpty ? null : text,
+            'tool_calls': [
+              {
+                'id': 'call_1',
+                'type': 'function',
+                'function': {'name': name, 'arguments': jsonEncode(args)}
+              }
+            ]
+          }
+        }
+      ]
+    };
+
+/// The app side of a command: answer [topic]'s goal with accepted then [status].
+Future<Map<String, dynamic>> answerGoal(TestWs app, String topic, String resultTopic, {String status = 'succeeded'}) async {
+  final goal = data(await waitFor(app, topic));
+  app.send(pub('/app$resultTopic', {'data': jsonEncode({'id': goal['id'], 'status': 'accepted'})}));
+  app.send(pub('/app$resultTopic', {'data': jsonEncode({'id': goal['id'], 'status': status})}));
+  return goal;
+}
+
+Future<(int, Map<String, dynamic>)> http(String method, int port, String path,
+    {Object? body, Map<String, String> headers = const {}}) async {
+  final c = HttpClient();
+  try {
+    final req = await c.openUrl(method, Uri.parse('http://127.0.0.1:$port$path'));
+    headers.forEach(req.headers.set);
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+    }
+    final res = await req.close();
+    final text = await utf8.decodeStream(res);
+    return (res.statusCode, text.isEmpty ? <String, dynamic>{} : (jsonDecode(text) as Map).cast<String, dynamic>());
+  } finally {
+    c.close(force: true);
+  }
+}
+
+void main() {
+  group('schemaError', () {
+    final schema = {
+      'type': 'object',
+      'properties': {
+        'x': {'type': 'number', 'minimum': 0, 'maximum': 2},
+        'mode': {'type': 'string', 'enum': ['a', 'b']},
+        'n': {'type': 'integer'},
+      },
+      'required': ['x'],
+    };
+    test('accepts what fits', () {
+      expect(schemaError({'x': 1, 'mode': 'a', 'n': 3}, schema), isNull);
+      expect(schemaError({'x': 2.0, 'n': 3.0}, schema), isNull);
+    });
+    test('says what does not fit', () {
+      expect(schemaError({}, schema), contains('args.x is required'));
+      expect(schemaError({'x': 3}, schema), contains('at most 2'));
+      expect(schemaError({'x': 1, 'mode': 'c'}, schema), contains('one of a, b'));
+      expect(schemaError({'x': '1'}, schema), contains('must be number'));
+      expect(schemaError({'x': 1, 'n': 1.5}, schema), contains('must be integer'));
+      expect(schemaError([], schema), contains('must be object'));
+    });
+  });
+
+  group('tool layer', () {
+    late Hub hub;
+    setUp(() async => hub = await startHub());
+    tearDown(() => hub.stop());
+
+    test('smabo\'s own tools are listed; get_status reads the hub', () async {
+      final names = [for (final t in await hub.llm.tools.list()) t.name];
+      expect(names, ['say', 'set_expression', 'get_status']);
+      final r = await hub.llm.tools.call('get_status', {}, caller: 'test');
+      expect(r.ok, isTrue);
+      final s = jsonDecode(r.content!) as Map;
+      expect(s['phone_app'], isFalse);
+      expect(s['esp32'], isFalse);
+      expect(s['driven_from_browser'], isFalse);
+    });
+
+    test('say goes to the app with an id and waits for the end', () async {
+      final a = await app(hub);
+      await a.drain();
+      final call = hub.llm.tools.call('say', {'text': 'こんにちは'}, caller: 'test');
+      final goal = await answerGoal(a, '/speech/say', '/speech/say/result');
+      expect(goal['text'], 'こんにちは');
+      expect(goal['id'], startsWith('hub-'));
+      expect((await call).status, 'succeeded');
+    });
+
+    test('a rejected expression comes back with its reason', () async {
+      final a = await app(hub);
+      await a.drain();
+      final call = hub.llm.tools.call('set_expression', {'name': 'nope'}, caller: 'test');
+      final goal = data(await waitFor(a, '/expression'));
+      a.send(pub('/app/expression/result', {
+        'data': jsonEncode({'id': goal['id'], 'status': 'rejected', 'reason': 'unknown_name'})
+      }));
+      final r = await call;
+      expect(r.status, 'rejected');
+      expect(r.text, 'rejected: unknown_name');
+    });
+
+    test('without the app, say is rejected', () async {
+      final r = await hub.llm.tools.call('say', {'text': 'hi'}, caller: 'test');
+      expect(r.reason, ToolReason.appNotConnected);
+    });
+
+    test('wrong arguments and unknown tools are rejected', () async {
+      expect((await hub.llm.tools.call('say', {}, caller: 'test')).reason, startsWith(ToolReason.invalidArgs));
+      expect((await hub.llm.tools.call('fly', {}, caller: 'test')).reason, ToolReason.unknownTool);
+    });
+
+    test('an extension registers tools, gets called and answers', () async {
+      final e = await ext(hub);
+      e.send(toolsFrame([
+        tool('greet', meta: {'smabo/moves': false}, props: {'who': {'type': 'string'}}),
+        tool('go_to', meta: {'smabo/moves': true}),
+        tool('spin'), // says nothing: taken as moving
+        tool('say', meta: {'smabo/moves': false}),
+        {'name': 'bad name!', 'description': 'x', 'inputSchema': {'type': 'object'}},
+      ]));
+      final status = data(await waitFor(e, '/tools/status'));
+      expect(status['accepted'], ['greet', 'go_to', 'spin']);
+      expect([for (final r in status['rejected'] as List) r['name']], ['say', 'bad name!']);
+      expect((status['rejected'] as List).first['reason'], 'duplicate');
+
+      final names = [for (final t in await hub.llm.tools.list()) t.name];
+      expect(names, ['say', 'set_expression', 'get_status', 'greet']); // moving tools not offered
+      expect((await hub.llm.tools.call('go_to', {}, caller: 'test')).reason, ToolReason.movesNotAllowed);
+      expect((await hub.llm.tools.call('spin', {}, caller: 'test')).reason, ToolReason.movesNotAllowed);
+
+      final call = hub.llm.tools.call('greet', {'who': 'Aoi'}, caller: 'test');
+      final c = data(await waitFor(e, '/tool/call'));
+      expect(c['name'], 'greet');
+      expect(c['args'], {'who': 'Aoi'});
+      e.send(pub('/ext/tool/result', {
+        'data': jsonEncode({'id': c['id'], 'status': 'succeeded', 'content': 'said hello to Aoi'})
+      }));
+      final r = await call;
+      expect(r.ok, isTrue);
+      expect(r.text, 'said hello to Aoi');
+      await e.close();
+    });
+
+    test('another extension cannot take a registered name or answer its calls', () async {
+      final e1 = await ext(hub);
+      final e2 = await ext(hub);
+      e1.send(toolsFrame([tool('greet', meta: {'smabo/moves': false})]));
+      await waitFor(e1, '/tools/status');
+      e2.send(toolsFrame([tool('greet', meta: {'smabo/moves': false})]));
+      expect((data(await waitFor(e2, '/tools/status'))['rejected'] as List).first['reason'], 'duplicate');
+      final call = hub.llm.tools.call('greet', {}, caller: 'test');
+      final c = data(await waitFor(e1, '/tool/call'));
+      e2.send(pub('/ext/tool/result', {'data': jsonEncode({'id': c['id'], 'status': 'aborted'})}));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      e1.send(pub('/ext/tool/result', {'data': jsonEncode({'id': c['id'], 'status': 'succeeded'})}));
+      expect((await call).ok, isTrue);
+      await e1.close();
+      await e2.close();
+    });
+
+    test('a new /tools replaces the extension\'s list', () async {
+      final e = await ext(hub);
+      e.send(toolsFrame([tool('a', meta: {'smabo/moves': false})]));
+      await waitFor(e, '/tools/status');
+      e.send(toolsFrame([tool('b', meta: {'smabo/moves': false})]));
+      await waitFor(e, '/tools/status');
+      expect([for (final t in await hub.llm.tools.list()) t.name], ['say', 'set_expression', 'get_status', 'b']);
+      await e.close();
+    });
+
+    test('when the extension leaves, its tools go and its calls are aborted', () async {
+      final e = await ext(hub);
+      var changes = 0;
+      hub.llm.tools.onToolsChanged = () => changes++;
+      e.send(toolsFrame([tool('wait', meta: {'smabo/moves': false})]));
+      await waitFor(e, '/tools/status');
+      final call = hub.llm.tools.call('wait', {}, caller: 'test');
+      await waitFor(e, '/tool/call');
+      await e.close();
+      final r = await call;
+      expect(r.status, 'aborted');
+      expect(r.reason, ToolReason.extensionDisconnected);
+      expect([for (final t in await hub.llm.tools.list()) t.name], isNot(contains('wait')));
+      expect(changes, 2);
+    });
+
+    test('a call that gets no answer times out', () async {
+      final e = await ext(hub);
+      e.send(toolsFrame([tool('slow', meta: {'smabo/moves': false, 'smabo/timeout_s': 0.2})]));
+      await waitFor(e, '/tools/status');
+      final r = await hub.llm.tools.call('slow', {}, caller: 'test');
+      expect(r.reason, ToolReason.timeout);
+      await e.close();
+    });
+  });
+
+  group('LLM clients', () {
+    late FakeLlm llm;
+    tearDown(() => llm.close());
+
+    final history = [
+      LlmMessage.user('台所に行って'),
+      LlmMessage.assistant('行くね', [
+        ToolCall('c1', 'go_to', {'place': 'kitchen'})
+      ]),
+      LlmMessage.tool('c1', 'go_to', 'arrived'),
+    ];
+    final tools = [
+      ToolDef('go_to', 'move', {'type': 'object'}, {'smabo/moves': true})
+    ];
+
+    test('OpenAI-compatible: the request and a tool call in the answer', () async {
+      llm = FakeLlm([openAiCall('set_expression', {'name': 'happy'}, text: '<think>hmm</think>着いたよ')]);
+      await llm.start();
+      final c = OpenAiCompatible(url: 'http://127.0.0.1:${llm.port}/v1/', model: 'm', apiKey: 'k');
+      final r = await c.generate('sys', history, tools);
+      c.close();
+      expect(r.text, '着いたよ');
+      expect(r.toolCalls.single.name, 'set_expression');
+      expect(r.toolCalls.single.args, {'name': 'happy'});
+      final (headers, body) = llm.requests.single;
+      expect(headers['authorization'], 'Bearer k');
+      expect(body['model'], 'm');
+      final msgs = body['messages'] as List;
+      expect(msgs[0], {'role': 'system', 'content': 'sys'});
+      expect(msgs[2]['tool_calls'][0]['function'], {'name': 'go_to', 'arguments': '{"place":"kitchen"}'});
+      expect(msgs[3], {'role': 'tool', 'tool_call_id': 'c1', 'content': 'arrived'});
+      final t = (body['tools'] as List).single as Map;
+      expect(t['function'], {'name': 'go_to', 'description': 'move', 'parameters': {'type': 'object'}});
+      expect(jsonEncode(body), isNot(contains('_meta')));
+      expect(jsonEncode(body), isNot(contains('smabo/moves')));
+    });
+
+    test('Claude: the request and a tool call in the answer', () async {
+      llm = FakeLlm([
+        {
+          'content': [
+            {'type': 'text', 'text': 'うれしい'},
+            {'type': 'tool_use', 'id': 'tu1', 'name': 'set_expression', 'input': {'name': 'happy'}},
+          ],
+          'stop_reason': 'tool_use',
+        }
+      ]);
+      await llm.start();
+      final c = ClaudeMessages(url: 'http://127.0.0.1:${llm.port}', model: 'm', apiKey: 'k');
+      final r = await c.generate('sys', [...history, LlmMessage.tool('c2', 'x', 'bad', isError: true)], tools);
+      c.close();
+      expect(r.text, 'うれしい');
+      expect(r.toolCalls.single.id, 'tu1');
+      final (headers, body) = llm.requests.single;
+      expect(headers['x-api-key'], 'k');
+      expect(headers['anthropic-version'], ClaudeMessages.apiVersion);
+      expect(body['system'], 'sys');
+      final msgs = body['messages'] as List;
+      expect([for (final m in msgs) m['role']], ['user', 'assistant', 'user']);
+      expect(msgs[1]['content'][1], {'type': 'tool_use', 'id': 'c1', 'name': 'go_to', 'input': {'place': 'kitchen'}});
+      expect(msgs[2]['content'], [
+        {'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'arrived'},
+        {'type': 'tool_result', 'tool_use_id': 'c2', 'content': 'bad', 'is_error': true},
+      ]);
+      expect((body['tools'] as List).single, {'name': 'go_to', 'description': 'move', 'input_schema': {'type': 'object'}});
+    });
+
+    test('an HTTP error becomes an LlmError', () async {
+      llm = FakeLlm([
+        {'_status': 401, 'error': 'bad key'}
+      ]);
+      await llm.start();
+      final c = OpenAiCompatible(url: 'http://127.0.0.1:${llm.port}/v1', model: 'm');
+      await expectLater(c.generate('', [LlmMessage.user('hi')], []), throwsA(isA<LlmError>()));
+      c.close();
+    });
+
+    test('nothing listening becomes an LlmError', () async {
+      llm = FakeLlm([]);
+      await llm.start();
+      final port = llm.port;
+      await llm.close();
+      final c = OpenAiCompatible(url: 'http://127.0.0.1:$port/v1', model: 'm');
+      await expectLater(c.generate('', [LlmMessage.user('hi')], []), throwsA(isA<LlmError>()));
+      c.close();
+    });
+  });
+
+  group('conversation host', () {
+    late Hub hub;
+    late FakeLlm llm;
+    late TestWs a;
+    setUp(() async {
+      hub = await startHub();
+      a = await app(hub);
+      await a.drain();
+    });
+    tearDown(() async {
+      await a.close();
+      await llm.close();
+      await hub.stop();
+    });
+
+    Future<void> use(List<Map<String, dynamic>> replies, [Map<String, dynamic> more = const {}]) async {
+      llm = FakeLlm(replies);
+      await llm.start();
+      expect(
+          hub.llm.config.patch({
+            'enabled': true,
+            'kind': 'openai',
+            'url': 'http://127.0.0.1:${llm.port}/v1',
+            'model': 'm',
+            ...more,
+          }),
+          isNull);
+    }
+
+    void hear(String text) => a.send(pub('/app/speech/recognized', {'data': text}));
+
+    test('what the phone heard is answered aloud; the LLM does not see say', () async {
+      await use([
+        openAiCall('set_expression', {'name': 'happy'}),
+        openAiText('こんにちは！'),
+      ]);
+      hear('こんにちは');
+      await answerGoal(a, '/expression', '/expression/result');
+      final say = await answerGoal(a, '/speech/say', '/speech/say/result');
+      expect(say['text'], 'こんにちは！');
+      final offered = [for (final t in llm.requests.first.$2['tools'] as List) t['function']['name']];
+      expect(offered, ['set_expression', 'get_status']);
+      final second = llm.requests[1].$2['messages'] as List;
+      expect(second.last['role'], 'tool');
+      expect(second.last['content'], 'done');
+      expect(hub.llm.agent.history.length, 4);
+    });
+
+    test('off: nothing is asked', () async {
+      await use([openAiText('x')], {'enabled': false});
+      hear('こんにちは');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(llm.requests, isEmpty);
+    });
+
+    test('speech is answered only from the source chosen in stt', () async {
+      await use([openAiText('はい')]);
+      final e = await ext(hub);
+      await e.drain();
+      e.send(pub('/ext/speech/recognized', {'data': 'ねえ'})); // stt = phone: not answered
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(llm.requests, isEmpty);
+      hub.llm.config.patch({'stt': 'extension'});
+      hear('こっちは聞かない');
+      a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
+      final id = (await waitFor(e, '/speech/audio'))['msg']['id'];
+      e.send(pub('/ext/speech/recognized', {'data': 'ねえ', 'id': id}));
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'はい');
+      expect(llm.requests.length, 1);
+      expect((llm.requests.first.$2['messages'] as List).last['content'], 'ねえ');
+      await e.close();
+    });
+
+    test('an extension answers a recording by its id, once', () async {
+      await use([for (var i = 0; i < 5; i++) openAiText('はい')]);
+      hub.llm.config.patch({'stt': 'extension'});
+      final e = await ext(hub);
+      await e.drain();
+      Future<String> record() async {
+        a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
+        return (await waitFor(e, '/speech/audio'))['msg']['id'] as String;
+      }
+
+      void answer(Map<String, Object?> msg) => e.send(pub('/ext/speech/recognized', msg));
+
+      answer({'data': '録音の前'});
+      final first = await record();
+      final second = await record();
+      expect(first, isNot(second));
+      answer({'data': 'id なし'});
+      answer({'data': '知らない id', 'id': 'stt-0'});
+      answer({'data': 'ふたつめ', 'id': second}); // not mixed up with the first
+      for (var i = 0; i < 5; i++) {
+        answer({'data': 'もう一度$i', 'id': second});
+      }
+      await answerGoal(a, '/speech/say', '/speech/say/result');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(llm.requests.length, 1);
+      expect((llm.requests.first.$2['messages'] as List).last['content'], 'ふたつめ');
+      answer({'data': '', 'id': first, 'error': 'no model'});
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], hub.llm.config.failureLine);
+      expect(llm.requests.length, 1);
+      await e.close();
+    });
+
+    test('a recording only sent out has no id; what was heard still reaches the web', () async {
+      await use([openAiText('x')]); // stt = phone
+      final e = await ext(hub);
+      final w = await web(hub);
+      await e.drain();
+      a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
+      expect((await waitFor(e, '/speech/audio'))['msg'], {'data': 'AAAA'});
+      e.send(pub('/ext/speech/recognized', {'id': '', 'data': 'ねえ', 'error': ''}));
+      expect((await waitFor(w, '/speech/recognized'))['msg']['data'], 'ねえ');
+      expect(llm.requests, isEmpty);
+      await e.close();
+      await w.close();
+    });
+
+    test('an answer that comes too late is not taken', () {
+      var now = DateTime(2026);
+      final s = LlmService(hub.llm.tools.host, version: 't', log: (_) {}, now: () => now);
+      s.config.applyUnchecked({'enabled': true, 'stt': 'extension'});
+      final id = s.askExtension()!;
+      now = now.add(LlmService.audioAnswerWithin + const Duration(seconds: 1));
+      expect(s.takeAnswer(id), isFalse);
+      s.close();
+    });
+
+    test('text from an extension (/llm/input) is answered; /llm/reply goes to web and ext', () async {
+      await use([openAiText('こんばんは')]);
+      final w = await web(hub);
+      final e = await ext(hub);
+      await w.drain();
+      await e.drain();
+      e.send(pub('/ext/llm/input', {'data': 'こんばんは'}));
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'こんばんは');
+      for (final c in [w, e]) {
+        expect(data(await waitFor(c, '/llm/reply')),
+            {'input': 'こんばんは', 'via': 'text', 'text': 'こんばんは', 'ok': true});
+      }
+      await w.close();
+      await e.close();
+    });
+
+    test('POST /llm/chat: the reply comes back; speak false keeps the robot quiet', () async {
+      await use([openAiText('静かに答えます')]);
+      final (s, r) = await http('POST', hub.port, '/llm/chat', body: {'text': 'しずかに', 'speak': false});
+      expect(s, 200);
+      expect(r, {'input': 'しずかに', 'via': 'text', 'text': '静かに答えます', 'ok': true});
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(a.inbox.where((f) => f['topic'] == '/speech/say'), isEmpty);
+      expect((await http('POST', hub.port, '/llm/chat', body: {'text': ''})).$1, 400);
+      hub.llm.config.patch({'enabled': false});
+      expect((await http('POST', hub.port, '/llm/chat', body: {'text': 'x'})).$1, 409);
+    });
+
+    test('stt api: the recording goes to the transcription API and what it heard is answered', () async {
+      await use([openAiText('聞こえたよ')]);
+      final stt = await HttpServer.bind('127.0.0.1', 0);
+      final asked = <(String, String, String)>[];
+      stt.listen((req) async {
+        final body = latin1.decode(await req.fold<List<int>>([], (b, d) => b..addAll(d)));
+        asked.add((req.uri.path, req.headers.value('authorization') ?? '', body));
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'text': ' こんにちは '}));
+        await req.response.close();
+      });
+      hub.llm.config.patch({'stt': 'api', 'stt_url': 'http://127.0.0.1:${stt.port}/v1', 'stt_model': 'whisper-1', 'stt_api_key': 'k'});
+      final w = await web(hub);
+      await w.drain();
+      hear('電話の認識は使わない');
+      a.send(pub('/app/speech/audio', {'data': base64Encode(utf8.encode('RIFF-fake-wav'))}));
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], '聞こえたよ');
+      expect((await waitFor(w, '/speech/recognized'))['msg'], {'data': '電話の認識は使わない'}); // shown, not answered
+      expect((await waitFor(w, '/speech/recognized'))['msg'], {'data': 'こんにちは'});
+      expect(llm.requests.length, 1);
+      expect((llm.requests.first.$2['messages'] as List).last['content'], 'こんにちは');
+      final (path, auth, body) = asked.single;
+      expect(path, '/v1/audio/transcriptions');
+      expect(auth, 'Bearer k');
+      expect(body, contains('name="model"\r\n\r\nwhisper-1'));
+      expect(body, contains('name="language"\r\n\r\nja'));
+      expect(body, contains('filename="speech.wav"'));
+      expect(body, contains('RIFF-fake-wav'));
+      await w.close();
+      await stt.close(force: true);
+    });
+
+    test('a recording withheld from extensions (/speech/audio) still reaches the hub', () async {
+      await use([openAiText('うん')]);
+      final stt = await HttpServer.bind('127.0.0.1', 0);
+      stt.listen((req) async {
+        await req.drain<void>();
+        req.response.write(jsonEncode({'text': 'ねえ'}));
+        await req.response.close();
+      });
+      hub.llm.config.patch({'stt': 'api', 'stt_url': 'http://127.0.0.1:${stt.port}/v1'});
+      hub.extWithheld = {'/speech/audio'};
+      final e = await ext(hub);
+      await e.drain();
+      a.send(pub('/app/speech/audio', {'data': base64Encode([1, 2, 3])}));
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'うん');
+      expect(e.inbox.where((f) => f['topic'] == '/speech/audio'), isEmpty);
+      await e.close();
+      await stt.close(force: true);
+    });
+
+    test('stt api failing: the robot says it cannot reach its brain', () async {
+      await use([]);
+      hub.llm.config.patch({'stt': 'api', 'stt_url': 'http://127.0.0.1:9/v1'});
+      a.send(pub('/app/speech/audio', {'data': base64Encode([1, 2, 3])}));
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], LlmConfig.failureLines['ja']);
+      expect(llm.requests, isEmpty);
+    });
+
+    test('when the LLM fails, the robot says so', () async {
+      await use([
+        {'_status': 500}
+      ]);
+      hear('こんにちは');
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], LlmConfig.failureLines['ja']);
+    });
+
+    test('stops after max_steps rounds of tool calls', () async {
+      await use([
+        openAiCall('get_status', {}),
+        openAiCall('get_status', {}),
+        openAiCall('get_status', {}),
+      ], {'max_steps': 2, 'language': 'en'});
+      hear('loop');
+      expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], LlmConfig.tooManyStepsLines['en']);
+      expect(llm.requests.length, 2);
+    });
+
+    test('the system prompt is the default for the language unless set', () async {
+      await use([openAiText('a'), openAiText('b')]);
+      hear('1');
+      await answerGoal(a, '/speech/say', '/speech/say/result');
+      expect((llm.requests[0].$2['messages'] as List).first['content'], LlmConfig.defaultPrompts['ja']);
+      hub.llm.config.patch({'system_prompt': 'be brief'});
+      hear('2');
+      await answerGoal(a, '/speech/say', '/speech/say/result');
+      expect((llm.requests[1].$2['messages'] as List).first['content'], 'be brief');
+    });
+  });
+
+  group('history', () {
+    LlmMessage u(String t) => LlmMessage.user(t);
+    test('keeps the last exchanges, never cutting a tool call from its result', () {
+      final h = [
+        u('1'),
+        LlmMessage.assistant('', [ToolCall('a', 'x', {})]),
+        LlmMessage.tool('a', 'x', 'r'),
+        LlmMessage.assistant('ok'),
+        u('2'),
+        LlmMessage.assistant('b'),
+        u('3'),
+      ];
+      trimHistory(h, 2);
+      expect([for (final m in h) m.text], ['2', 'b', '3']);
+      trimHistory(h, 0);
+      expect(h, isEmpty);
+    });
+
+    test('no more than maxPerMinute are asked in a minute, and only maxWaiting wait', () async {
+      var now = DateTime(2026, 1, 1);
+      final cfg = LlmConfig()..patch({'enabled': true, 'url': 'http://127.0.0.1:1/v1', 'model': 'm'});
+      final tools = ToolExecutor(_NoHost());
+      final agent = Agent(
+          tools: tools, config: () => cfg, log: (_) {}, makeClient: (_) => _EchoClient(), now: () => now);
+      final burst = await Future.wait([for (var i = 0; i < 6; i++) agent.hear('$i', via: 'text')]);
+      expect([for (final r in burst) r!.ok], [true, true, true, true, false, false]); // 1 answered + 3 waiting
+      for (var i = 4; i < Agent.maxPerMinute; i++) {
+        expect((await agent.hear('$i', via: 'text'))!.ok, isTrue);
+      }
+      expect((await agent.hear('x', via: 'text'))!.error, contains('in a minute'));
+      now = now.add(const Duration(minutes: 1));
+      expect((await agent.hear('y', via: 'text'))!.ok, isTrue);
+      tools.close();
+    });
+
+    test('is forgotten after the silence', () async {
+      var now = DateTime(2026, 1, 1);
+      final cfg = LlmConfig()
+        ..patch({'enabled': true, 'url': 'http://127.0.0.1:1/v1', 'model': 'm', 'history_reset_min': 5});
+      final tools = ToolExecutor(_NoHost());
+      final agent = Agent(
+          tools: tools, config: () => cfg, log: (_) {}, makeClient: (_) => _EchoClient(), now: () => now);
+      await agent.onRecognized('a');
+      expect(agent.history.length, 2);
+      now = now.add(const Duration(minutes: 4));
+      await agent.onRecognized('b');
+      expect(agent.history.length, 4);
+      now = now.add(const Duration(minutes: 6));
+      await agent.onRecognized('c');
+      expect([for (final m in agent.history) m.text], ['c', 'echo c']);
+      tools.close();
+    });
+  });
+
+  group('MCP server', () {
+    late Hub hub;
+    setUp(() async => hub = await startHub());
+    tearDown(() => hub.stop());
+
+    Future<(int, Map<String, dynamic>)> rpc(String method, [Map<String, dynamic>? params, Object? id = 1]) =>
+        http('POST', hub.port, '/mcp', body: {
+          'jsonrpc': '2.0',
+          if (id != null) 'id': id,
+          'method': method,
+          if (params != null) 'params': params,
+        });
+
+    test('initialize, tools/list and tools/call', () async {
+      final (s1, init) = await rpc('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}});
+      expect(s1, 200);
+      expect(init['result']['protocolVersion'], '2025-06-18');
+      expect(init['result']['capabilities'], {
+        'tools': {'listChanged': false}
+      });
+      expect((await rpc('notifications/initialized', null, null)).$1, 202);
+      final (_, list) = await rpc('tools/list');
+      final tools = list['result']['tools'] as List;
+      expect([for (final t in tools) t['name']], ['say', 'set_expression', 'get_status']);
+      expect(tools.first.containsKey('_meta'), isFalse);
+      final (_, call) = await rpc('tools/call', {'name': 'get_status', 'arguments': {}});
+      expect(call['result']['isError'], isFalse);
+      expect(jsonDecode(call['result']['content'][0]['text'] as String), containsPair('esp32', false));
+      final (_, say) = await rpc('tools/call', {'name': 'say', 'arguments': {'text': 'hi'}});
+      expect(say['result']['isError'], isTrue); // no app
+      expect(say['result']['content'][0]['text'], startsWith('rejected: ${ToolReason.appNotConnected}'));
+    });
+
+    test('unknown tools and methods are JSON-RPC errors', () async {
+      expect((await rpc('tools/call', {'name': 'fly'})).$2['error']['code'], -32602);
+      expect((await rpc('resources/list')).$2['error']['code'], -32601);
+    });
+
+    test('GET is not offered and other sites are refused', () async {
+      expect((await http('GET', hub.port, '/mcp')).$1, 405);
+      final (status, _) = await http('POST', hub.port, '/mcp',
+          body: {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}, headers: {'origin': 'http://evil.example'});
+      expect(status, 403);
+      final (ok, _) = await http('POST', hub.port, '/mcp',
+          body: {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}, headers: {'origin': 'http://localhost:5173'});
+      expect(ok, 200);
+    });
+  });
+
+  group('settings API', () {
+    late Hub hub;
+    late Directory dir;
+    setUp(() async {
+      hub = await startHub();
+      dir = await Directory.systemTemp.createTemp('llm');
+    });
+    tearDown(() async {
+      await hub.stop();
+      await dir.delete(recursive: true);
+    });
+
+    test('the API key is written, saved and never shown', () async {
+      final store = FileLlmConfigStore('${dir.path}/llm.json');
+      await hub.llm.useStore(store);
+      final (s0, before) = await http('GET', hub.port, '/llm/config');
+      expect(s0, 200);
+      expect(before['api_key_set'], isFalse);
+      expect(before.containsKey('api_key'), isFalse);
+      expect(before['api_key_hint'], '');
+      final (s1, after) =
+          await http('POST', hub.port, '/llm/config', body: {'kind': 'claude', 'model': 'm', 'api_key': 'sk-test-secret-wxyz'});
+      expect(s1, 200);
+      expect(after['api_key_set'], isTrue);
+      expect(after['api_key_hint'], 'wxyz');
+      final (_, stt) = await http('POST', hub.port, '/llm/config', body: {'stt': 'api', 'stt_url': 'https://stt.example/v1', 'stt_api_key': 'short'});
+      expect(stt['stt'], 'api');
+      expect(stt['stt_api_key_set'], isTrue);
+      expect(stt['stt_api_key_hint'], '');
+      expect(stt.containsKey('stt_api_key'), isFalse);
+      expect((await http('POST', hub.port, '/llm/config', body: {'stt': 'cloud'})).$1, 400);
+      expect(jsonEncode(after), isNot(contains('secret')));
+      expect((await store.load())!['api_key'], 'sk-test-secret-wxyz');
+      if (!Platform.isWindows) {
+        expect((await File(store.path).stat()).modeString(), 'rw-------');
+      }
+      final hub2 = await startHub();
+      await hub2.llm.useStore(store);
+      expect(hub2.llm.config.model, 'm');
+      await hub2.stop();
+    });
+
+    test('a required field cannot be left empty, and the LLM cannot be turned on without them', () async {
+      Future<(int, Map<String, dynamic>)> set(Map<String, dynamic> b) => http('POST', hub.port, '/llm/config', body: b);
+      expect((await set({'enabled': true})).$2['message'], 'no address');
+      expect((await set({'kind': 'openai', 'url': 'http://a.example/v1', 'model': ''})).$2['message'], 'no model');
+      expect((await set({'kind': 'claude', 'model': 'm'})).$2['message'], 'no API key');
+      expect((await set({'stt': 'api'})).$2['message'], 'no speech-to-text address');
+      expect(hub.llm.config.url, '');
+      expect((await set({'language': 'en'})).$1, 200); // unrelated settings can be changed
+      expect((await set({'enabled': false})).$1, 200);
+      expect((await set({'kind': 'openai', 'url': 'http://a.example/v1', 'model': 'm'})).$1, 200);
+      expect((await set({'enabled': true})).$1, 200);
+    });
+
+    test('a key is not sent to another server, and can always be removed', () async {
+      final c = hub.llm.config;
+      expect(c.patch({'url': 'https://a.example/v1', 'model': 'm', 'api_key': 'k'}), isNull);
+      expect(c.patch({'url': 'https://a.example/v2'}), isNull);
+      expect(c.apiKey, 'k');
+      expect(c.patch({'url': 'https://b.example/v1'}), isNull);
+      expect(c.apiKey, '');
+      expect(c.patch({'stt': 'api', 'stt_url': 'https://a.example/v1', 'stt_api_key': 'k'}), isNull);
+      expect(c.patch({'stt_url': 'https://b.example/v1'}), isNull);
+      expect(c.sttApiKey, '');
+      expect(c.patch({'kind': 'claude', 'url': '', 'model': 'm', 'api_key': 'k', 'enabled': true}), isNull);
+      expect(c.patch({'api_key': ''}), isNull);
+      expect((c.apiKey, c.enabled), ('', false));
+    });
+
+    test('a wrong value changes nothing', () async {
+      final (s, body) = await http('POST', hub.port, '/llm/config', body: {'model': 'x', 'max_steps': 0});
+      expect(s, 400);
+      expect(body['message'], contains('max_steps'));
+      expect(hub.llm.config.model, '');
+    });
+
+    test('the test reports what is missing', () async {
+      final (_, r) = await http('POST', hub.port, '/llm/test');
+      expect(r, {'ok': false, 'error': 'no address'});
+    });
+
+    test('the test calls get_status through the LLM', () async {
+      final llm = FakeLlm([openAiCall('get_status', {}), openAiText('ESP32 はつながっていません')]);
+      await llm.start();
+      hub.llm.config.patch({'url': 'http://127.0.0.1:${llm.port}/v1', 'model': 'm'});
+      final (_, r) = await http('POST', hub.port, '/llm/test');
+      expect(r, {'ok': true, 'text': 'ESP32 はつながっていません', 'tool_call_ok': true});
+      await llm.close();
+    });
+  });
+}
+
+class _NoHost implements ToolHost {
+  @override
+  void sendToApp(String frame) {}
+  @override
+  bool get appConnected => false;
+  @override
+  String? get appUrl => null;
+  @override
+  Future<Map<String, dynamic>> status() async => {};
+  @override
+  void sendToEsp32(String frame) {}
+  @override
+  bool get esp32Connected => false;
+  @override
+  bool get drivenFromBrowser => false;
+  @override
+  void log(String message) {}
+}
+
+class _EchoClient implements LlmClient {
+  @override
+  Future<LlmReply> generate(String system, List<LlmMessage> history, List<ToolDef> tools) async =>
+      LlmReply('echo ${history.last.text}', []);
+  @override
+  void close() {}
+}

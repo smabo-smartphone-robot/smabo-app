@@ -35,7 +35,7 @@ void main() {
     });
     // the merged settings go back out for smabo-web
     expect(jsonDecode(sent['/vision/config']!['data'] as String)['mode'], 'aruco');
-    v.handleEsp32Config({'data': jsonEncode({'servos': {'joints': {'head_pan': {}}}})});
+    v.handleJoints({'data': jsonEncode({'joints': [{'name': 'head_pan'}]})});
     v.setCameraOn(true);
     await got.future.timeout(const Duration(seconds: 20));
     v.dispose();
