@@ -16,13 +16,6 @@ const deviceRoles = ['app', 'esp32'];
 const relayTimeout = Duration(seconds: 5);
 const _forwardRequestHeaders = ['content-type', 'accept'];
 
-const _cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Max-Age': '600',
-};
-
 class _HttpError implements Exception {
   _HttpError(this.status, this.reason, this.message);
   final int status;
@@ -42,13 +35,12 @@ class Gateway {
     final seg = req.uri.pathSegments;
     final isApi = seg.isNotEmpty && seg[0] == 'devices';
     if (req.method == 'OPTIONS') {
-      _cors.forEach(req.response.headers.set);
+      // the CORS headers are set for every request (origin.dart)
       req.response.statusCode = HttpStatus.noContent;
       await req.response.close();
       return true;
     }
     if (!isApi) return false;
-    _cors.forEach(req.response.headers.set);
     try {
       await _relay(req);
     } on _HttpError catch (e) {
@@ -151,12 +143,14 @@ abstract class WebFiles {
 }
 
 class _DirFiles implements WebFiles {
-  _DirFiles(String root) : root = Directory(root).absolute.path;
+  _DirFiles(String root) : root = Directory(root).absolute.resolveSymbolicLinksSync();
   final String root;
   @override
   Future<List<int>?> read(String rel) async {
     final f = File('$root/${rel.isEmpty ? 'index.html' : rel}');
-    if (!f.absolute.path.startsWith(root) || !await f.exists()) return null;
+    if (!await f.exists()) return null;
+    // where it really is, with `..` and links followed: never outside the folder
+    if (!(await f.resolveSymbolicLinks()).startsWith('$root${Platform.pathSeparator}')) return null;
     return f.readAsBytes();
   }
 }

@@ -75,6 +75,7 @@ import 'llm/llm_service.dart';
 import 'llm/tools.dart';
 import 'mobile_robot.dart';
 import 'obstacles.dart';
+import 'origin.dart';
 import 'speech_input.dart';
 import 'odometry.dart';
 import 'parts.dart';
@@ -255,6 +256,10 @@ class Hub {
   // ── HTTP ────────────────────────────────────────────────────────────────
   Future<void> _onRequest(HttpRequest req) async {
     try {
+      if (!await admit(req)) {
+        log('refused ${req.method} ${req.uri.path} from a page of another site');
+        return;
+      }
       if (req.uri.path == '/' && WebSocketTransformer.isUpgradeRequest(req)) {
         final ws = await WebSocketTransformer.upgrade(req);
         ws.pingInterval = const Duration(seconds: 5);

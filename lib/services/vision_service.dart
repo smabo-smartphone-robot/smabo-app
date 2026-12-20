@@ -145,7 +145,7 @@ class VisionService {
     final stamp = rosTimeNow();
     final t = _clock.elapsedMicroseconds / 1e6;
     final dets = r.detections;
-    publish('/vision/detections', toDetection2DArray(dets, 'camera', stamp, r.width, r.height));
+    publish('/vision/detections', toDetection2DArray(dets, 'camera_optical_frame', stamp, r.width, r.height));
     if (r.strings.isNotEmpty) publish('/vision/markers', {'values': r.strings});
 
     final target = pickTarget(dets, cfg.targetMarkerId);

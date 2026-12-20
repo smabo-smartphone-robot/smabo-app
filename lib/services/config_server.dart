@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:smabo_hub/smabo_hub.dart' show admit;
+
 import '../core/models/phone_config.dart';
 
 /// The face expressions behind `/face/...` (see core/models/face_schema.dart).
@@ -28,8 +30,9 @@ abstract class FaceApi {
 /// settings tree, `POST /config` applies a partial one and answers
 /// `{"ok": true, "ignored": [...]}`.
 ///
-/// CORS is open, so smabo-web can call it straight from the browser as well as
-/// through the hub's `/devices/app/...` relay.
+/// A page served on the local network may call it straight from the browser, as
+/// well as through the hub's `/devices/app/...` relay; other sites' pages may not
+/// (smabo_hub's `admit`).
 ///
 /// Face expressions, when [face] is given:
 ///
@@ -81,12 +84,8 @@ class ConfigServer {
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
-    res.headers
-      ..set('Access-Control-Allow-Origin', '*')
-      ..set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
-      ..set('Access-Control-Allow-Headers', 'Content-Type')
-      ..set('Access-Control-Allow-Private-Network', 'true');
     try {
+      if (!await admit(req)) return;
       if (req.method == 'OPTIONS') {
         res.statusCode = HttpStatus.noContent;
       } else if (req.uri.path == '/config' && req.method == 'GET') {
