@@ -343,6 +343,30 @@ Android・iOS の欄に問題がないことを確認します。
 ~/development/flutter/bin/flutter build ios --release
 ```
 
+#### 配布用の APK に署名する（Android）
+
+人に渡す APK は、自分の鍵で署名します。鍵がないとデバッグ用の鍵で署名されます（自分のスマホで試すときだけ使ってください。デバッグ用の鍵は誰でも持っているので、渡した APK を偽物で上書きできてしまいます）。
+
+1. 鍵を 1 回だけ作ります（パスワードは自分で決めます）。
+
+   ```bash
+   keytool -genkey -v -keystore ~/smabo-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias smabo
+   ```
+
+2. `android/key.properties` を作ります（git には入りません）。
+
+   ```properties
+   storePassword=<パスワード>
+   keyPassword=<パスワード>
+   keyAlias=smabo
+   storeFile=<ホームフォルダ>/smabo-release.jks
+   ```
+
+3. `flutter build apk --release` を実行します。
+
+- 鍵とパスワードは、なくさないように別の場所にも保管してください。なくすと、入れてあるアプリを更新できなくなります。
+- 署名の鍵が違う APK は上書きできません。鍵を替えたときは、アプリを一度消してから入れます（アプリの設定も消えます）。
+
 ---
 
 ## 主要な依存パッケージ

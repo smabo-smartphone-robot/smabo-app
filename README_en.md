@@ -341,6 +341,30 @@ Check that the Android and iOS sections show no problems.
 ~/development/flutter/bin/flutter build ios --release
 ```
 
+#### Signing the APK you distribute (Android)
+
+Sign an APK you give to others with your own key. Without one it is signed with the debug key: use that only to try it on your own phone (everybody has the debug key, so somebody could replace your app with a fake one).
+
+1. Make the key, once (you choose the password).
+
+   ```bash
+   keytool -genkey -v -keystore ~/smabo-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias smabo
+   ```
+
+2. Write `android/key.properties` (it stays out of git).
+
+   ```properties
+   storePassword=<password>
+   keyPassword=<password>
+   keyAlias=smabo
+   storeFile=<your home folder>/smabo-release.jks
+   ```
+
+3. Run `flutter build apk --release`.
+
+- Keep a copy of the key and the password somewhere else: without them the installed app cannot be updated.
+- An APK signed with another key does not install over the app. After changing the key, remove the app first (its settings go too).
+
 ---
 
 ## Main dependencies
