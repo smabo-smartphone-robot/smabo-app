@@ -50,7 +50,7 @@ Future<Hub> startHub({WebFiles? web}) async {
 
 Future<TestWs> esp32(Hub hub) async {
   final c = await TestWs.connect(hub.port);
-  c.send({'op': 'advertise', 'topic': '/esp32/wheel_vel', 'type': 'smabo_interfaces/msg/WheelVel'});
+  c.send({'op': 'advertise', 'topic': '/esp32/wheel_vels', 'type': 'smabo_interfaces/msg/WheelVels'});
   c.send({'op': 'subscribe', 'topic': '/cmd_vel', 'type': 'geometry_msgs/msg/Twist'});
   return c;
 }
@@ -63,7 +63,7 @@ Future<TestWs> web(Hub hub) async {
 
 Future<TestWs> app(Hub hub) async {
   final c = await TestWs.connect(hub.port);
-  c.send({'op': 'subscribe', 'topic': '/expression', 'type': 'std_msgs/msg/String'});
+  c.send({'op': 'subscribe', 'topic': '/robot_face/expression', 'type': 'std_msgs/msg/String'});
   return c;
 }
 
@@ -80,7 +80,7 @@ List<String> topics(List<Map<String, dynamic>> frames) =>
 
 List<Map<String, dynamic>> info(List<Map<String, dynamic>> frames) => [
       for (final f in frames)
-        if (f['topic'] == '/server/info') (jsonDecode((f['msg'] as Map)['data'] as String) as Map).cast<String, dynamic>()
+        if (f['topic'] == '/server/info') (f['msg'] as Map).cast<String, dynamic>()
     ];
 
 const twist = {

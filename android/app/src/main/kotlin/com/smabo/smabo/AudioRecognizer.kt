@@ -17,7 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Recognise speech from audio this app has already recorded (16-bit mono PCM),
  * so the same utterance can be sent as audio (/speech/audio) and as text
- * (/speech/recognized). The platform recogniser reads the PCM from a pipe
+ * (/speech_to_text). The platform recogniser reads the PCM from a pipe
  * (RecognizerIntent.EXTRA_AUDIO_SOURCE, Android 13+) instead of the mic.
  *
  * Channel "smabo/audio_stt", method "recognize":

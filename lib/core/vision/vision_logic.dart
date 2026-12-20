@@ -1,10 +1,8 @@
 /// Image-processing settings and policy for smabo — pure Dart, no OpenCV.
 ///
-/// A port of the earlier Python server's `vision.py` (the non-CV half): the
-/// `/vision/config` settings, the Detection2DArray builder, and the policies
-/// that turn one detection into `/look_at`, `/servo/command` and `/cmd_vel`.
-/// The numbers and message shapes are the same as there, so smabo-web
-/// works unchanged. The detectors themselves are in `detectors.dart`.
+/// The `/vision/config` settings, the Detection2DArray builder, and the policies
+/// that turn one detection into `/robot_face/look_at`, `/joint_trajectory` and `/cmd_vel`.
+/// The detectors themselves are in `detectors.dart`.
 library;
 
 import 'dart:math' as math;

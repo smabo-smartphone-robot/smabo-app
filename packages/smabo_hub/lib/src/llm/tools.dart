@@ -4,13 +4,13 @@
 ///
 ///   * the list: smabo's own tools (say, set_expression, get_status, look, the
 ///     reading ones of senses.dart, the moving ones of motion.dart and stop)
-///     and the tools extensions registered on `/tools`
+///     and the tools extensions registered on `/tools/list`
 ///   * a call: is the tool there → do the arguments fit its schema → may it
 ///     move the robot → run → wait for the result with the same id → log →
 ///     return it
 ///   * a tool that moves the robot runs only when [permissions] allow motion,
 ///     nobody drives from a browser, and no other moving tool runs;
-///     [ToolExecutor.stopMoves] ends it (an extension gets `/tool/cancel`)
+///     [ToolExecutor.stopMoves] ends it (an extension gets `/tools/cancel`)
 ///   * `look` and `get_detections` use the camera, and `get_location` the GPS,
 ///     only when the settings allow it
 ///   * an extension's tools go away when it disconnects; its calls still
@@ -53,19 +53,27 @@ class ToolDef {
 
   static final _namePattern = RegExp(r'^[A-Za-z0-9_.-]{1,64}$');
 
-  /// A definition an extension sent, or why it is not one.
+  /// A definition an extension sent (smabo_interfaces/Tool), or why it is not one.
   static (ToolDef?, String?) parse(Object? j) {
     if (j is! Map) return (null, 'not an object');
     final name = j['name'];
     if (name is! String || !_namePattern.hasMatch(name)) return (null, 'name must be 1-64 letters, digits, _ . -');
     final description = j['description'];
     if (description is! String || description.trim().isEmpty) return (null, 'description is missing');
-    final schema = j['inputSchema'];
-    if (schema is! Map || schema['type'] != 'object') return (null, 'inputSchema must be an object schema');
-    final meta = j['_meta'];
-    if (meta != null && meta is! Map) return (null, '_meta must be an object');
+    final text = j['input_schema'] ?? '';
+    Object? schema;
+    try {
+      if (text is String) schema = text.trim().isEmpty ? {'type': 'object', 'properties': {}} : jsonDecode(text);
+    } on FormatException {
+      schema = null;
+    }
+    if (schema is! Map || schema['type'] != 'object') return (null, 'input_schema must be the JSON text of an object schema');
+    final moves = j['moves'] ?? true, timeout = j['timeout_s'] ?? 0;
+    if (moves is! bool) return (null, 'moves must be true or false');
+    if (timeout is! num) return (null, 'timeout_s must be a number');
     return (
-      ToolDef(name, description, schema.cast<String, dynamic>(), meta == null ? null : (meta as Map).cast<String, dynamic>()),
+      ToolDef(name, description, schema.cast<String, dynamic>(),
+          {'smabo/moves': moves, if (timeout > 0) 'smabo/timeout_s': timeout}),
       null
     );
   }
@@ -200,7 +208,7 @@ class _Pending {
   /// The extension that runs it (null for smabo's own tools).
   final Object? owner;
 
-  /// Tell the extension to end it (`/tool/cancel`).
+  /// Tell the extension to end it (`/tools/cancel`).
   final void Function(String reason)? cancel;
   bool moves = false;
   final completer = Completer<ToolResult>();
@@ -434,7 +442,7 @@ class ToolExecutor {
       case BuiltinTools.say:
         return _command(def, '/speech/say', {'text': args['text']});
       case BuiltinTools.setExpression:
-        return _command(def, '/expression', {'name': args['name']});
+        return _command(def, '/robot_face/expression', {'name': args['name']});
     }
     return _extension(def, args);
   }
@@ -460,14 +468,10 @@ class ToolExecutor {
     final p = _Pending(
         def.name,
         owner,
-        (reason) => send(frames.pub('/tool/cancel', {
-              'data': jsonEncode({'id': id, 'reason': reason})
-            })))
+        (reason) => send(frames.pub('/tools/cancel', {'id': id, 'reason': reason})))
       ..moves = def.moves;
     _pending[id] = p;
-    send(frames.pub('/tool/call', {
-      'data': jsonEncode({'id': id, 'name': def.name, 'args': args})
-    }));
+    send(frames.pub('/tools/call', {'id': id, 'name': def.name, 'args': jsonEncode(args)}));
     return _wait(id, p, def.timeout);
   }
 
@@ -489,9 +493,7 @@ class ToolExecutor {
     final id = 'hub-${++_seq}';
     final p = _Pending(def.name, null);
     _pending[id] = p;
-    host.sendToApp(frames.pub(topic, {
-      'data': jsonEncode({'id': id, ...args})
-    }));
+    host.sendToApp(frames.pub(topic, {'id': id, ...args}));
     return _wait(id, p, def.timeout);
   }
 
@@ -511,10 +513,10 @@ class ToolExecutor {
     if (p != null && !p.completer.isCompleted) p.completer.complete(r);
   }
 
-  /// A result topic from smabo-app (`/speech/say/result`, `/expression/result`,
+  /// A result topic from smabo-app (`/speech/say/result`, `/robot_face/expression/result`,
   /// `/camera/snapshot/result`).
   void onAppResult(Map<String, dynamic> frame) {
-    final d = frames.dataJson(frame);
+    final d = frames.msgOf(frame);
     final id = d['id'];
     final status = d['status'];
     if (id is! String || status is! String || !_pending.containsKey(id)) return;
@@ -525,32 +527,21 @@ class ToolExecutor {
     _finish(
         id,
         ToolResult(status,
-            reason: d['reason'] is String ? d['reason'] as String : null,
+            reason: frames.textOf(d, 'reason'),
             content: photo ? 'The photo the robot\'s camera took just now.' : null,
             image: photo ? ToolImage(mime, image) : null));
   }
 
   // ── extensions ──────────────────────────────────────────────────────────
-  /// `/tools` from an extension ([owner]): its list replaces what it sent before.
-  /// The data is the list, or `{"id", "tools": [...]}`, whose id `/tools/status` carries.
+  /// `/tools/list` from an extension ([owner]): its list replaces what it sent before.
   void register(Object owner, Map<String, dynamic> frame, void Function(String) send) {
-    Object? list;
-    String? id;
-    try {
-      final data = (frame['msg'] as Map?)?['data'];
-      list = data is String ? jsonDecode(data) : null;
-    } on FormatException {
-      list = null;
-    }
-    if (list case {'tools': final tools}) {
-      final given = list['id'];
-      if (given is String && given.isNotEmpty) id = given;
-      list = tools;
-    }
+    final msg = frames.msgOf(frame);
+    final id = frames.textOf(msg, 'id');
+    final list = msg['tools'] ?? const [];
     final accepted = <String>[];
     final rejected = <Map<String, String>>[];
     if (list is! List) {
-      rejected.add({'name': '', 'reason': 'invalid: data must be a JSON array, or an object with one in tools'});
+      rejected.add({'name': '', 'reason': 'invalid: tools must be a list'});
     } else {
       _registered.removeWhere((_, r) => identical(r.$2, owner));
       for (final j in list) {
@@ -566,17 +557,15 @@ class ToolExecutor {
         }
       }
     }
-    send(frames.pub('/tools/status', {
-      'data': jsonEncode({if (id != null) 'id': id, 'accepted': accepted, 'rejected': rejected})
-    }));
+    send(frames.pub('/tools/status', {if (id != null) 'id': id, 'accepted': accepted, 'rejected': rejected}));
     host.log('tools: registered ${accepted.isEmpty ? 'none' : accepted.join(', ')}'
         '${rejected.isEmpty ? '' : '; rejected ${rejected.map((r) => '${r['name']} (${r['reason']})').join(', ')}'}');
     onToolsChanged?.call();
   }
 
-  /// `/tool/result` from an extension.
+  /// `/tools/result` from an extension.
   void onToolResult(Object owner, Map<String, dynamic> frame) {
-    final d = frames.dataJson(frame);
+    final d = frames.msgOf(frame);
     final id = d['id'];
     final status = d['status'];
     if (id is! String || status is! String) return;
@@ -586,8 +575,8 @@ class ToolExecutor {
     _finish(
         id,
         ToolResult(status,
-            reason: d['reason'] is String ? d['reason'] as String : null,
-            content: d['content'] is String ? d['content'] as String : null));
+            reason: frames.textOf(d, 'reason'),
+            content: frames.textOf(d, 'content')));
   }
 
   /// An extension left: its tools go, its calls end.

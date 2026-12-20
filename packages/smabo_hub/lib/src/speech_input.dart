@@ -1,13 +1,13 @@
 /// Speech recognition: where what is said to the phone becomes text, whoever
 /// reads it. It does not depend on the LLM: the text goes out as
-/// `/speech/recognized`, and the conversation host gets it as well while it is
+/// `/speech_to_text`, and the conversation host gets it as well while it is
 /// on (hub.dart).
 ///
 ///   phone      the phone's own recogniser (free; the default)
 ///   api        the hub sends the recording (`/speech/audio`) to a transcription
 ///              API ([Transcriber])
 ///   extension  a program connected as an extension recognises the recording and
-///              answers `/speech/recognized` with its id
+///              answers `/speech_to_text` with its id
 ///
 /// Only that source's text reaches the conversation host, so one utterance is
 /// never answered twice. The language is the phone's setting (`voice.stt_locale`).

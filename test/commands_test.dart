@@ -1,30 +1,26 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smabo/core/wire/commands.dart';
 
 void main() {
   group('CommandGoal.parse', () {
     test('reads the id and the arguments', () {
-      final g = CommandGoal.parse({'data': '{"id":"r1","text":"hi"}'})!;
+      final g = CommandGoal.parse({'id': 'r1', 'text': 'hi'})!;
       expect(g.id, 'r1');
       expect(g.text('text'), 'hi');
       expect(g.text('name'), '');
     });
 
-    test('is null without an id or JSON', () {
-      expect(CommandGoal.parse({'data': '{"text":"hi"}'}), isNull);
-      expect(CommandGoal.parse({'data': '{"id":""}'}), isNull);
-      expect(CommandGoal.parse({'data': 'hi'}), isNull);
-      expect(CommandGoal.parse({'data': '[1]'}), isNull);
+    test('is null without an id', () {
+      expect(CommandGoal.parse({'text': 'hi'}), isNull);
+      expect(CommandGoal.parse({'id': ''}), isNull);
       expect(CommandGoal.parse({}), isNull);
     });
   });
 
   test('commandResult', () {
-    expect(jsonDecode(commandResult('r1', 'succeeded')['data'] as String),
+    expect(commandResult('r1', 'succeeded'),
         {'id': 'r1', 'status': 'succeeded'});
-    expect(jsonDecode(commandResult('r1', 'rejected', 'tts_off')['data'] as String),
+    expect(commandResult('r1', 'rejected', 'tts_off'),
         {'id': 'r1', 'status': 'rejected', 'reason': 'tts_off'});
   });
 

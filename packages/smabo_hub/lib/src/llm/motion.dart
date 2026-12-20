@@ -7,8 +7,8 @@
 ///   * one finite motion per call, at most [maxDistance] / [maxTurnDeg], at
 ///     low speed ([maxLinear], [maxAngular], [servoSpeedDeg]) whatever the
 ///     LLM asks for
-///   * the distance comes from the odometry (the wheel encoders' `/wheel_vel`,
-///     or the device's own `/odom`) when the base is measured, else from the time (then it is only an estimate,
+///   * the distance comes from the odometry (the wheel encoders' `/wheel_vels`,
+///     or the device's own `/odom`) when the robot measures them, else from the time (then it is only an estimate,
 ///     and the result says so)
 ///   * it ends early, with a stop sent at once, when someone asks ([abort]),
 ///     the wheels do not turn, or the encoders fall silent
@@ -27,9 +27,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import '../arm.dart';
-import '../base.dart';
 import '../frames.dart' as frames;
 import '../joints.dart';
+import '../mobile_robot.dart';
 import '../obstacles.dart';
 import 'tools.dart';
 
@@ -68,9 +68,9 @@ class Motion {
   /// How long the wheels may stand still (or the encoders be silent) before giving up.
   static const stallAfter = Duration(milliseconds: 1500);
 
-  Base? _base; // null: not known
+  MobileRobot? _robot; // null: not known
   (double, double, double)? _pose; // from the odometry: m, m, rad
-  JointList _list = const JointList([], on: false);
+  JointList _list = const JointList([], enabled: false);
   final Map<String, double> _joints = {}; // deg
   double _forward = 0, _turned = 0; // since the motion began: m, rad
   final _clock = Stopwatch()..start();
@@ -85,7 +85,7 @@ class Motion {
   bool get movingServo => moving && !driving;
 
   // ── what the robot says ─────────────────────────────────────────────────
-  void onBase(Base? base) => _base = base;
+  void onMobileRobot(MobileRobot? robot) => _robot = robot;
 
   void onJoints(JointList list) => _list = list;
 
@@ -112,21 +112,21 @@ class Motion {
 
   void onEsp32Gone() {
     abort(ToolReason.esp32NotConnected);
-    _base = null;
+    _robot = null;
     _pose = null;
-    _list = const JointList([], on: false);
+    _list = const JointList([], enabled: false);
     _joints.clear();
   }
 
   /// encoder (its movement is measured), dc (it is not) or off; null when the
-  /// base is not known yet.
+  /// robot is not known yet.
   String? get driveMode {
-    final b = _base;
+    final b = _robot;
     if (b == null) return null;
-    return !b.on ? 'off' : (b.measured ? 'encoder' : 'dc');
+    return !b.enabled ? 'off' : (b.measured ? 'encoder' : 'dc');
   }
 
-  bool get servosOn => _list.on;
+  bool get servosOn => _list.enabled;
 
   /// Every joint says where it really is.
   bool get readsPositions => _servos.isNotEmpty && _servos.values.every((j) => j.readsPosition);
@@ -379,8 +379,8 @@ class Motion {
     if (mode == 'off') return ToolResult.rejected(ToolReason.driveOff);
     final measured = mode == 'encoder';
     final top = turn
-        ? math.min(maxAngular, _base?.maxAngular ?? maxAngular)
-        : math.min(maxLinear, _base?.maxLinear ?? maxLinear);
+        ? math.min(maxAngular, _robot?.maxAngular ?? maxAngular)
+        : math.min(maxLinear, _robot?.maxLinear ?? maxLinear);
     if (top <= 0) return ToolResult.rejected(ToolReason.driveOff);
     final slowest = math.min(top, turn ? _minAngular : _minLinear);
     final goal = target.abs(), sign = target < 0 ? -1.0 : 1.0;
@@ -405,7 +405,7 @@ class Motion {
     String how() {
       final d = done() * sign;
       final amount = turn ? 'turned ${(d * 180 / math.pi).round()} degrees' : 'moved ${d.toStringAsFixed(2)} m';
-      return measured ? '$amount (measured by the ${_base?.wheelSeparation == null ? 'robot' : 'wheels'})' : 'about: $amount (from the time; nothing measured it)';
+      return measured ? '$amount (measured by the ${_robot?.wheelSeparation == null ? 'robot' : 'wheels'})' : 'about: $amount (from the time; nothing measured it)';
     }
 
     ToolResult stopped(String reason) {
@@ -433,7 +433,7 @@ class Motion {
       // slow down near the end, so it does not run past
       speed = measured ? (left * (turn ? 2.0 : 1.5)).clamp(slowest, top).toDouble() : top;
       if (!turn) {
-        final way = _obstacles.look(forward: target > 0, body: _base?.size ?? BodySize.smabo);
+        final way = _obstacles.look(forward: target > 0, body: _robot?.size ?? BodySize.smabo);
         if (watching.difference(way.by).isNotEmpty) return stopped(ToolReason.sensorSilent);
         watching.addAll(way.by);
         if (way.room case final room?) {

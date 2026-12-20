@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -11,14 +10,13 @@ import '../core/models/app_settings.dart';
 ///
 ///  - **smabo-web preview** (one connection per browser tab, keyed by its
 ///    `peer` id): web → `/webrtc/preview {on, peer}`; the app offers on
-///    `/webrtc/web_offer {sdp, type, peer}` with its ICE candidates inside the
-///    SDP (it waits for gathering, as the earlier Python server's aiortc did, so smabo-web
-///    needs no change); web answers on `/webrtc/web_answer` and trickles
-///    `/webrtc/web_ice`.
+///    `/webrtc/preview/offer {sdp, type, peer}` with its ICE candidates inside the
+///    SDP (it waits for gathering); web answers on `/webrtc/preview/answer` and trickles
+///    `/webrtc/preview/ice_candidate`.
 ///  - **an extension** (a program outside the phone, e.g. smabo-ros's
 ///    webrtc_camera_node → /camera/image_raw), only while one is connected
 ///    and "video" is chosen to be sent outside: the app offers on `/webrtc/offer`, trickles
-///    `/webrtc/app_ice`, and applies `/webrtc/answer`.
+///    `/webrtc/ice_candidate`, and applies `/webrtc/answer`.
 ///
 /// [captureFrame] gives the app's own image processing a still (PNG).
 class WebRtcService {
@@ -89,20 +87,21 @@ class WebRtcService {
     _extPc = pc;
     pc.onIceCandidate = (c) {
       if (c.candidate == null) return;
-      _publish('/webrtc/app_ice', {
-        'data': jsonEncode({'candidate': c.candidate, 'sdpMid': c.sdpMid, 'sdpMLineIndex': c.sdpMLineIndex}),
+      _publish('/webrtc/ice_candidate', {
+        'candidate': c.candidate,
+        'sdp_mid': c.sdpMid ?? '',
+        'sdp_mline_index': c.sdpMLineIndex ?? 0,
       });
     };
     final offer = await pc.createOffer({});
     await pc.setLocalDescription(offer);
-    _publish('/webrtc/offer', {'data': jsonEncode({'sdp': offer.sdp, 'type': offer.type})});
+    _publish('/webrtc/offer', {'type': offer.type, 'sdp': offer.sdp});
     debugPrint('WebRTC: offer sent to the extension');
   }
 
-  Future<void> handleAnswer(Map<String, dynamic> msg) async {
-    final d = _data(msg);
+  Future<void> handleAnswer(Map<String, dynamic> d) async {
     final pc = _extPc;
-    if (d == null || pc == null) return;
+    if (pc == null) return;
     try {
       await pc.setRemoteDescription(RTCSessionDescription(d['sdp'] as String, d['type'] as String));
     } catch (e) {
@@ -111,12 +110,11 @@ class WebRtcService {
   }
 
   // ── smabo-web preview ─────────────────────────────────────────────────────
-  Future<void> handlePreview(Map<String, dynamic> msg) async {
-    final d = _data(msg);
-    final peer = d?['peer'];
-    if (d == null || peer is! String) return;
+  Future<void> handlePreview(Map<String, dynamic> d) async {
+    final peer = d['peer'];
+    if (peer is! String) return;
     await _close(_webPcs.remove(peer));
-    if (d['on'] != true) return;
+    if (d['enabled'] != true) return;
     final stream = _stream;
     if (stream == null) return; // camera off: nothing to show (web asks again later)
     late final RTCPeerConnection pc;
@@ -139,13 +137,12 @@ class WebRtcService {
     await gathered.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     if (!identical(_webPcs[peer], pc)) return; // superseded
     final local = await pc.getLocalDescription() ?? offer;
-    _publish('/webrtc/web_offer', {'data': jsonEncode({'sdp': local.sdp, 'type': local.type, 'peer': peer})});
+    _publish('/webrtc/preview/offer', {'type': local.type, 'sdp': local.sdp, 'peer': peer});
   }
 
-  Future<void> handleWebAnswer(Map<String, dynamic> msg) async {
-    final d = _data(msg);
-    final pc = _webPcs[d?['peer']];
-    if (d == null || pc == null) return;
+  Future<void> handleWebAnswer(Map<String, dynamic> d) async {
+    final pc = _webPcs[d['peer']];
+    if (pc == null) return;
     try {
       await pc.setRemoteDescription(RTCSessionDescription(d['sdp'] as String, d['type'] as String));
     } catch (e) {
@@ -153,13 +150,12 @@ class WebRtcService {
     }
   }
 
-  Future<void> handleWebIce(Map<String, dynamic> msg) async {
-    final d = _data(msg);
-    final pc = _webPcs[d?['peer']];
-    if (d == null || pc == null || d['candidate'] is! String) return;
+  Future<void> handleWebIce(Map<String, dynamic> d) async {
+    final pc = _webPcs[d['peer']];
+    if (pc == null || d['candidate'] is! String) return;
     try {
-      await pc.addCandidate(RTCIceCandidate(d['candidate'] as String, d['sdpMid'] as String?,
-          (d['sdpMLineIndex'] as num?)?.toInt()));
+      await pc.addCandidate(RTCIceCandidate(d['candidate'] as String, d['sdp_mid'] as String?,
+          (d['sdp_mline_index'] as num?)?.toInt()));
     } catch (e) {
       debugPrint('WebRTC: web ICE failed — $e');
     }
@@ -202,15 +198,6 @@ class WebRtcService {
     if (pc == null) return;
     if (_up.remove(pc)) onChange?.call();
     await pc.close();
-  }
-
-  static Map<String, dynamic>? _data(Map<String, dynamic> msg) {
-    try {
-      final d = jsonDecode(msg['data'] as String);
-      return d is Map<String, dynamic> ? d : null;
-    } catch (_) {
-      return null;
-    }
   }
 
   Future<void> stop() async {

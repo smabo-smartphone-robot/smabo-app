@@ -6,7 +6,9 @@ import 'package:test/test.dart';
 
 import 'helpers.dart';
 
-Map<String, dynamic> said(String topic, Map<String, dynamic> data) => pub(topic, {'data': jsonEncode(data)});
+/// The settings go as JSON in a string, the rest as it is.
+Map<String, dynamic> said(String topic, Map<String, dynamic> data) =>
+    pub(topic, topic.endsWith('/config') ? {'data': jsonEncode(data)} : data);
 Map<String, dynamic> joint(String name) =>
     {'name': name, 'type': 'revolute', 'min': -1.5, 'max': 1.5, 'enabled': true, 'reads_position': true};
 Map<String, dynamic> config({bool drive = true, bool servos = true}) => {
@@ -20,8 +22,7 @@ Map<String, dynamic> servo(List<String> names) => {
       'points': [{'positions': [for (final _ in names) 0.1], 'time_from_start': {'sec': 0, 'nanosec': 0}}]
     };
 List<String> jointNames(List<Map<String, dynamic>> got) => [
-      for (final j in (jsonDecode((got.lastWhere((f) => f['topic'] == '/joints')['msg'] as Map)['data'] as String)
-          as Map)['joints'] as List)
+      for (final j in (got.lastWhere((f) => f['topic'] == '/joint_info')['msg'] as Map)['joints'] as List)
         (j as Map)['name'] as String
     ];
 
@@ -33,19 +34,19 @@ void main() {
   test('an ESP32 with the wheels and a program with the arm: one robot', () async {
     final w = await web(hub), e = await esp32(hub), arm = await esp32(hub);
     e.send(said('/esp32/config', config()));
-    arm.send(said('/esp32/joints', {'on': true, 'joints': [joint('elbow')]}));
+    arm.send(said('/esp32/joint_info', {'enabled': true, 'joints': [joint('elbow')]}));
     final got = await w.drain();
     expect(jointNames(got), unorderedEquals(['neck', 'elbow']));
-    expect(topics(got), contains('/base'));
+    expect(topics(got), contains('/mobile_robot_info'));
     await e.drain();
     await arm.drain();
 
-    w.send(pub('/web/servo/command', servo(['elbow'])));
-    expect(topics(await arm.drain()), contains('/servo/command'));
-    expect(topics(await e.drain()), isNot(contains('/servo/command')));
-    w.send(pub('/web/servo/command', servo(['neck'])));
-    expect(topics(await e.drain()), contains('/servo/command'));
-    expect(topics(await arm.drain()), isNot(contains('/servo/command')));
+    w.send(pub('/web/joint_trajectory', servo(['elbow'])));
+    expect(topics(await arm.drain()), contains('/joint_trajectory'));
+    expect(topics(await e.drain()), isNot(contains('/joint_trajectory')));
+    w.send(pub('/web/joint_trajectory', servo(['neck'])));
+    expect(topics(await e.drain()), contains('/joint_trajectory'));
+    expect(topics(await arm.drain()), isNot(contains('/joint_trajectory')));
 
     await w.drain();
     await arm.close();
@@ -59,14 +60,14 @@ void main() {
   test('a device whose servos are off does not add its joints to another\'s', () async {
     final w = await web(hub), e = await esp32(hub), arm = await esp32(hub);
     e.send(said('/esp32/config', config(servos: false)));
-    arm.send(said('/esp32/joints', {'on': true, 'joints': [joint('elbow')]}));
+    arm.send(said('/esp32/joint_info', {'enabled': true, 'joints': [joint('elbow')]}));
     expect(jointNames(await w.drain()), ['elbow']);
   });
 
   test('/cmd_vel goes only to the device that says it is the base', () async {
     final w = await web(hub), e = await esp32(hub), base = await esp32(hub);
     e.send(said('/esp32/config', config()));
-    base.send(said('/esp32/base', {'on': true, 'measured': true}));
+    base.send(said('/esp32/mobile_robot_info', {'enabled': true, 'measured': true}));
     await w.drain();
     await e.drain();
     await base.drain();
@@ -74,7 +75,7 @@ void main() {
     expect(topics(await base.drain()), contains('/cmd_vel'));
     expect(topics(await e.drain()), isNot(contains('/cmd_vel')));
     // the wheels of the other device do not make the robot's position
-    e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+    e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
     expect(topics(await w.drain()), isNot(contains('/odom')));
     await base.close();
     await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -113,7 +114,7 @@ void main() {
     hub.llm.tools.permissions.allowMotion = true;
     final e = await esp32(hub), base = await esp32(hub);
     e.send(said('/esp32/config', config(drive: false)));
-    base.send(said('/esp32/base', {'on': true, 'measured': false}));
+    base.send(said('/esp32/mobile_robot_info', {'enabled': true, 'measured': false}));
     await base.drain();
     final going = hub.llm.tools.call('move', {'distance_m': 1.0}, caller: 'test');
     await Future<void>.delayed(const Duration(milliseconds: 200));

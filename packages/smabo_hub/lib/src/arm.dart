@@ -1,4 +1,4 @@
-/// The shape of an arm (the `arms` of `/joints`): from the joints' positions to
+/// The shape of an arm (the `arms` of `/joint_info`): from the joints' positions to
 /// where the tip is, and back.
 ///
 /// The device that drives the arm tells its shape, so the tools that move the
@@ -130,7 +130,7 @@ class ArmShape {
               if (s.joint != null) ...{'joint': s.joint, 'axis': _list(s.axis)},
             }
         ],
-        if (gripper case final g?) 'gripper': {'joint': g.joint, 'open': g.open, 'closed': g.closed},
+        if (gripper case final g?) ...{'gripper_joint': g.joint, 'gripper_open': g.open, 'gripper_closed': g.closed},
         if (keepOut.isNotEmpty) 'keep_out': [for (final b in keepOut) {'min': _list(b.min), 'max': _list(b.max)}],
       };
 
@@ -140,14 +140,15 @@ class ArmShape {
     final steps = <ArmStep>[];
     for (final s in raw['steps'] as List) {
       if (s is! Map) return null;
-      final xyz = _vec(s['xyz']), rpy = _vec(s['rpy'] ?? const [0, 0, 0]), axis = _vec(s['axis'] ?? const [0, 0, 1]);
-      final joint = s['joint'];
-      if (xyz == null || rpy == null || axis == null || (joint != null && joint is! String)) return null;
+      final xyz = _vec(s['xyz']), rpy = _vec(s['rpy'] ?? const [0, 0, 0]);
+      var axis = _vec(s['axis'] ?? const [0, 0, 0]);
+      final joint = s['joint'] ?? '';
+      if (xyz == null || rpy == null || axis == null || joint is! String) return null;
+      if (_length(axis) < 1e-6) axis = (0.0, 0.0, 1.0); // not told
       final size = _length(axis);
-      if (size < 1e-6) return null;
-      steps.add(ArmStep(xyz, rpy: rpy, joint: joint as String?, axis: _scale(axis, 1 / size)));
+      steps.add(ArmStep(xyz, rpy: rpy, joint: joint.isEmpty ? null : joint, axis: _scale(axis, 1 / size)));
     }
-    final g = raw['gripper'];
+    final g = raw['gripper_joint'], open = raw['gripper_open'] ?? 0, closed = raw['gripper_closed'] ?? 0;
     final boxes = raw['keep_out'];
     final keepOut = <KeepOut>[];
     if (boxes is List) {
@@ -158,8 +159,8 @@ class ArmShape {
       }
     }
     final shape = ArmShape(raw['name'] as String, steps,
-        gripper: g is Map && g['joint'] is String && g['open'] is num && g['closed'] is num
-            ? Gripper(g['joint'] as String, open: (g['open'] as num).toDouble(), closed: (g['closed'] as num).toDouble())
+        gripper: g is String && g.isNotEmpty && open is num && closed is num
+            ? Gripper(g, open: open.toDouble(), closed: closed.toDouble())
             : null,
         keepOut: keepOut);
     return shape.joints.isEmpty || shape.joints.toSet().length != shape.joints.length ? null : shape;

@@ -1,4 +1,4 @@
-// One browser drives at a time (ported from the earlier Python server's tests).
+// One browser drives at a time.
 import 'dart:convert';
 
 import 'package:smabo_hub/smabo_hub.dart';
@@ -47,7 +47,7 @@ void main() {
     expect(isStop({'topic': '/cmd_vel', 'msg': zero}), true);
     expect(isStop({'topic': '/cmd_vel', 'msg': {}}), true);
     expect(isStop({'topic': '/cmd_vel', 'msg': {'linear': {'x': 0.1}}}), false);
-    expect(isStop({'topic': '/servo/command', 'msg': zero}), false);
+    expect(isStop({'topic': '/joint_trajectory', 'msg': zero}), false);
     expect(isStop({'topic': '/cmd_vel', 'msg': {'linear': {'x': 'fast'}}}), false);
   });
 

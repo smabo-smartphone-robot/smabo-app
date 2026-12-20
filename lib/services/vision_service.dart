@@ -10,15 +10,14 @@ import '../core/vision/detectors.dart';
 import '../core/vision/vision_logic.dart';
 import '../core/wire/ros_compat.dart';
 
-/// The app's own image processing (moved here from the earlier Python
-/// server's `vision_pipeline.py`).
+/// The app's own image processing.
 ///
-/// smabo-web sets it with `/vision/config` (the same JSON as before). While
+/// smabo-web sets it with `/vision/config` (JSON). While
 /// it is on and the camera runs, the service grabs camera stills, runs the
 /// detector in a background isolate, and sends:
 ///  - `/vision/detections` (Detection2DArray) and `/vision/markers` → web
-///  - `/look_at` → the face's gaze (inside the app, via [onLookAt])
-///  - `/servo/command`, `/cmd_vel` → ESP32 (the hub delivers them)
+///  - `/robot_face/look_at` → the face's gaze (inside the app, via [onLookAt])
+///  - `/joint_trajectory`, `/cmd_vel` → ESP32 (the hub delivers them)
 ///  - with `speak`, the AR ids / QR text → [onSay]
 class VisionService {
   VisionService({
@@ -89,10 +88,10 @@ class VisionService {
     await p.setString(_prefsKey, jsonEncode(config.toJson()));
   }
 
-  /// `/joints` (std_msgs/String JSON): the joints that exist.
+  /// `/joint_info`: the joints that exist.
   void handleJoints(Map<String, dynamic> msg) {
     try {
-      final joints = (jsonDecode(msg['data'] as String) as Map)['joints'] as List;
+      final joints = msg['joints'] as List;
       _joints = {for (final j in joints) (j as Map)['name'] as String};
     } catch (_) {}
   }
@@ -147,7 +146,7 @@ class VisionService {
     final t = _clock.elapsedMicroseconds / 1e6;
     final dets = r.detections;
     publish('/vision/detections', toDetection2DArray(dets, 'camera', stamp, r.width, r.height));
-    if (r.strings.isNotEmpty) publish('/vision/markers', {'data': r.strings.join(',')});
+    if (r.strings.isNotEmpty) publish('/vision/markers', {'values': r.strings});
 
     final target = pickTarget(dets, cfg.targetMarkerId);
     _trackLost(target != null, cfg);
@@ -161,7 +160,7 @@ class VisionService {
             panPid: _panPid,
             tiltPid: _tiltPid,
             t: t);
-        if (servo != null) publish('/servo/command', servo);
+        if (servo != null) publish('/joint_trajectory', servo);
       }
     }
     // Drive sends a stop when the target is lost, so the base never runs on.

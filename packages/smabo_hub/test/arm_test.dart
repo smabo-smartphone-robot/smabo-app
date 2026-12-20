@@ -92,7 +92,6 @@ void main() {
         {...ok, 'steps': 'x'},
         {...ok, 'steps': [{'xyz': [0, 0]}]},
         {...ok, 'steps': [{'xyz': [0, 0, 1]}]}, // nothing moves
-        {...ok, 'steps': [{'xyz': [0, 0, 1], 'joint': 'a', 'axis': [0, 0, 0]}]},
         {...ok, 'keep_out': [{'min': [0, 0, 0]}]},
       ]) {
         expect(ArmShape.parse(bad), isNull);
@@ -196,7 +195,7 @@ void main() {
         for (final f in a.inbox.where((f) => f['topic'] == '/camera/snapshot')) {
           asked++;
           a.send(pub('/app/camera/snapshot/result',
-              {'data': '{"id":"${data(f)['id']}","status":"succeeded","mime":"image/jpeg","data":"AAAA"}'}));
+              {'id': data(f)['id'], 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'AAAA'}));
         }
         a.inbox.clear();
       });

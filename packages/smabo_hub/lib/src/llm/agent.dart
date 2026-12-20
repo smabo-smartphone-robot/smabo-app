@@ -2,9 +2,9 @@
 /// → the LLM → tools → the reply read aloud.
 ///
 ///   * input comes as speech (what was recognised, speech_input.dart) or as text
-///     (`/llm/input`, `POST /llm/chat`); both share one conversation
+///     (`/llm/prompt`, `POST /llm/chat`); both share one conversation
 ///   * every exchange ends in one [AgentReply] ([onReply]: the hub sends it as
-///     `/llm/reply`)
+///     `/llm/response`)
 ///   * runs only when [LlmConfig.enabled] is on; utterances that come while it
 ///     is busy wait their turn, [maxWaiting] at most, and no more than
 ///     [maxPerMinute] are taken in a minute: whatever keeps sending text, a paid
@@ -222,7 +222,7 @@ class Agent {
 class AgentReply {
   AgentReply(this.input, this.via, this.texts, {this.ok = true, this.error, this.id, this.asker, this.taken = true});
 
-  /// The id it was asked with (`/llm/input`), or the one the hub gave the utterance.
+  /// The id it was asked with (`/llm/prompt`), or the one the hub gave the utterance.
   final String? id;
 
   /// The program whose [id] it is; null: the hub's own, the same for everyone.
@@ -248,7 +248,7 @@ class AgentReply {
 
   Map<String, dynamic> toJson({bool withId = true}) => {
         if (withId && id != null) 'id': id,
-        'input': input,
+        'prompt': input,
         'via': via,
         'text': text,
         'ok': ok,

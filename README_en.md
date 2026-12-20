@@ -51,12 +51,12 @@ flowchart LR
 | Feature | Description |
 |---------|-------------|
 | **Server** | The WebSocket (`:9090`, rosbridge v2.0 compatible) that the ESP32, smabo-web and programs outside the phone connect to. smabo-web's pages are served on the same port. Found as `smabo-app.local` (mDNS). The server stops when the phone sleeps, so the screen stays on while the app is in front |
-| **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/expression` (JSON with an id and the expression's name; the result on `/expression/result`) switches the expression; `/look_at` (PoseStamped) moves the gaze |
+| **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/robot_face/expression` (an id and the expression's name; the result on `/robot_face/expression/result`) switches the expression; `/robot_face/look_at` (PoseStamped) moves the gaze |
 | **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) |
 | **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
-| **Voice input** | After the wake word "smabo" (or the Talk button on the face screen), the phone turns what is said into text and sends it on `/speech/recognized` |
-| **Speech** | Receives `/speech/say` (JSON with an id and the text), reads it aloud with TTS and shows a speech bubble. The result (finished, not spoken …) goes to `/speech/say/result` |
-| **Odometry** | Works out the pose and heading from the ESP32's wheel speeds (`/wheel_vel`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
+| **Voice input** | After the wake word "smabo" (or the Talk button on the face screen), the phone turns what is said into text and sends it on `/speech_to_text` |
+| **Speech** | Receives `/speech/say` (an id and the text), reads it aloud with TTS and shows a speech bubble. The result (finished, not spoken …) goes to `/speech/say/result` |
+| **Odometry** | Works out the pose and heading from the ESP32's wheel speeds (`/wheel_vels`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
 | **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry, wheel speeds. Sending the raw data (audio, video, wheel speeds) instead of the phone's results lets the program outside process it itself |
 
 ---
@@ -100,8 +100,8 @@ The ESP32, smabo-web and programs outside the phone connect to the same server a
 
 Topics it sends carry the source prefix `/app` (the server strips it and re-broadcasts).
 
-- Sends: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/expression/result`
-- Receives: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
+- Sends: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
+- Receives: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`
 - On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
 
 Camera video goes over WebRTC, not WebSocket (only the signaling goes through the server).
@@ -157,15 +157,15 @@ Choose where speech becomes text in smabo-web's Config tab, under "Phone (smabo-
 |---|---|
 | The phone (`phone`, default) | The OS's recogniser turns it into text (free) |
 | An outside service (`api`) | The phone records what follows the wake word and the hub sends it to an API shaped like OpenAI's `/audio/transcriptions` (`url`, `model`, `api_key`). A paid service charges each time you talk, even while the LLM is off |
-| Send to an extension (`extension`) | The recording goes to the extension on `/speech/audio` with an `id`; it answers on `/speech/recognized` with the same `id` (once, within 60 seconds, or with an `error`). While no extension is connected, the phone recognizes speech, and that text does not go to the LLM |
+| Send to an extension (`extension`) | The recording goes to the extension on `/speech/audio` with an `id`; it answers on `/speech_to_text` with the same `id` (once, within 60 seconds, or with an `error`). While no extension is connected, the phone recognizes speech, and that text does not go to the LLM |
 
-- The hub sends the text two ways: `/speech/recognized` (to show it in smabo-web and tell extensions) and, while the LLM is on, its conversation. An extension that passes `/speech/recognized` on to `/llm/input` makes the LLM answer twice
+- The hub sends the text two ways: `/speech_to_text` (to show it in smabo-web and tell extensions) and, while the LLM is on, its conversation. An extension that passes `/speech_to_text` on to `/llm/prompt` makes the LLM answer twice
 - Only text from the chosen place goes to the LLM
 - The language is `voice.stt_locale` wherever it is recognized. The API key is handled like the LLM's
 
 #### Expressions are chosen by name
 
-Expressions are given by **name** (`name` in the JSON on `/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update programs outside the phone and anything else that calls it by that name.
+Expressions are given by **name** (`name` in `/robot_face/expression`, `face.expression` in the settings). Names are matched ignoring case and surrounding spaces, and two expressions cannot share a name (adding or duplicating appends a number, like "Angry (copy) 2"). When an unknown name arrives, the display does not change and the name is logged. The number (id) is used only inside the app; it is not shown and cannot be changed (it appears only in the `/face/expressions/<id>` URLs below). If you rename an expression, also update programs outside the phone and anything else that calls it by that name.
 
 #### Expressions (`/face/...`)
 
@@ -187,7 +187,7 @@ As in the app's editor, when both eyes are shared (`per_eye: false`) the right e
 The hub (`packages/smabo_hub`) has three parts for LLMs, the same in the phone's hub and in a hub on a PC (`dart run smabo_hub`):
 
 - **The tool layer**: every tool an LLM uses goes through it. It checks that the tool exists and that the arguments fit, logs the call, runs it and returns the result. smabo's own tools are listed below; tools added by extensions go through the same layer
-- **The conversation host**: it gives what it heard, or text sent to it, to the LLM, runs the tools the LLM picks through the tool layer, and reads the answer aloud. Each answer goes to smabo-web and extensions on `/llm/reply`. Off by default. So that a paid LLM is not called without end, it answers at most 10 times a minute with at most 3 waiting (the rest come back with `ok: false`)
+- **The conversation host**: it gives what it heard, or text sent to it, to the LLM, runs the tools the LLM picks through the tool layer, and reads the answer aloud. Each answer goes to smabo-web and extensions on `/llm/response`. Off by default. So that a paid LLM is not called without end, it answers at most 10 times a minute with at most 3 waiting (the rest come back with `ok: false`)
 - **The MCP server**: `/mcp` on the hub's port (Streamable HTTP). LLM hosts outside (Claude Code, Gemini CLI, LM Studio …) can use the same tools
 
 **The MCP tools** (the hub's own. The conversation host's LLM uses the same ones except `say`: its answer is read aloud anyway)
@@ -234,7 +234,7 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 - It stops on "stop" and the like (at once, without the LLM), when someone drives from the browser, when the permission is turned off, when the ESP32 is gone, when the wheels do not turn, and on a timeout
 - Turning the LLM off stops a move the LLM started. A move started through the MCP server goes on ("stop" still works while the LLM is off)
 - `move_arm` moves the tip of the arm by metres forward, left and up from where it is (up to 20 cm each way at a time, the tip at 10 cm/s at most). When the tip cannot get there the arm does not move, and the nearest place is told. It does not go into the robot's own body either. Which way the gripper points cannot be chosen. `set_gripper` takes how many percent to open; whether it holds something cannot be told
-- The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joints`. With an ESP32 whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
+- The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joint_info`. With an ESP32 whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
 - With `photo`, `move_arm` and `set_gripper` also give a photo taken after the move (needs "See the camera"). As smabo is normally put together, the phone's camera may not see the tip
 - With a LiDAR or a distance sensor, `move` stops about 10 cm before an obstacle. Without one it does not, and the result says that nothing looked. Only things at a sensor's height and in its direction are seen. `turn` and `move_arm` do not look for obstacles. You can add distance sensors yourself ([smabo-esp32's README](https://github.com/smabo-smartphone-robot/smabo-esp32/blob/main/README_en.md#adding-a-sensor))
 - It does not go around obstacles. Nav2 does for smabo-ros's `go_to_place` and the like
@@ -250,9 +250,9 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 - Except for the position, none uses data older than 2.5 seconds; they say why they cannot read instead
 - A small LLM (such as Ollama's `qwen2.5:7b`) may answer with a made-up distance or place without calling the tool. Do not rely on its answers for safety
 
-**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the hub, so it works with older ESP32 firmware and other robots too. The state of the servo board is known only when the ESP32 has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
+**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the hub, so it works with robots without an ESP32 too. The state of the servo board is known only when the ESP32 has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
 
-**Where the API key is kept**: on the phone, encrypted with Android's Keystore or iOS's Keychain; a key that an earlier version kept as plain text is moved on the first start. In a hub on a PC, in the file, readable by its owner only.
+**Where the API key is kept**: on the phone, encrypted with Android's Keystore or iOS's Keychain. In a hub on a PC, in the file, readable by its owner only.
 
 Connecting an LLM host outside (Claude Code, for example):
 
@@ -266,9 +266,9 @@ Claude Desktop's and claude.ai's custom connectors connect from Anthropic's clou
 
 - smabo-web: the LLM tab
 - HTTP: `POST /llm/chat` with `{"text": "…", "speak": true}` (`speak` false: not read aloud); the answer `{"input", "via", "text", "ok", "error"?}` comes back
-- Extensions (such as smabo-ros): send JSON `{"id", "text"}` (or the text alone) on `/ext/llm/input` and read the answer on `/llm/reply` with the same `id`. The same `id` sent again is not answered twice; the same answer is sent once more (until 60 seconds after it). To ask again, use a new `id`
+- Extensions (such as smabo-ros): send an `id` and a `text` (or the `text` alone) on `/ext/llm/prompt` and read the answer on `/llm/response` with the same `id`. The same `id` sent again is not answered twice; the same answer is sent once more (until 60 seconds after it). To ask again, use a new `id`
 
-**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending tool definitions (the same shape as MCP's) on `/ext/tools`. Sent as `{"id", "tools": […]}`, the result on `/tools/status` carries the same `id`. A call arrives on `/tool/call`; answer on `/ext/tool/result` with the same id. The tools go away when the program disconnects. `/tool/cancel` arrives when a call must end early. See smabo-protocol's README.
+**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending a list of tools (`smabo_interfaces/ToolList`, with what an MCP tool definition has) on `/ext/tools/list`. The result comes on `/tools/status` with the `id` of the list. A call arrives on `/tools/call`; answer on `/ext/tools/result` with the same id. The tools go away when the program disconnects. `/tools/cancel` arrives when a call must end early. See smabo-protocol's README.
 
 When the hub runs on a PC, `--llm-config <file>` says where the settings are kept (the file is made readable by its owner only).
 
@@ -364,5 +364,5 @@ Check that the Android and iOS sections show no problems.
 
 ## Versions and compatibility
 
-Combine smabo repositories with the same minor number (`0.2.x`, etc.). The table is in
+Combine smabo repositories with the same minor number (`0.2.x`, etc.). The rule for the protocol number is in
 [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#versions-and-compatibility).

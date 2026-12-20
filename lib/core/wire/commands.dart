@@ -1,14 +1,13 @@
-import 'dart:convert';
+import 'dart:convert' show base64Encode;
 
 /// Commands with a result (protocol.json `commands`).
 ///
-/// A command (`/speech/say`, `/expression`) is a std_msgs/String whose
-/// data is JSON `{"id": ..., <args>}`; the app answers on the result topic
-/// (`/speech/say/result`, `/expression/result`) with
-/// `{"id", "status", "reason"?}`. The statuses follow ROS 2 actions.
+/// A command (`/speech/say`, `/robot_face/expression`) has an id and its arguments; the
+/// app answers on the result topic (`/speech/say/result`,
+/// `/robot_face/expression/result`) with a smabo_interfaces/CommandResult. The statuses follow ROS 2 actions.
 class CommandTopics {
   static const sayResult = '/speech/say/result';
-  static const expressionResult = '/expression/result';
+  static const expressionResult = '/robot_face/expression/result';
 
   /// The hub's LLM asks for a photo; the answer stays in the hub.
   static const snapshot = '/camera/snapshot';
@@ -39,20 +38,10 @@ class CommandGoal {
   final String id;
   final Map<String, dynamic> args;
 
-  /// The goal in a std_msgs/String message, or null when it is not one.
+  /// The goal in a message, or null when it has no id.
   static CommandGoal? parse(Map<String, dynamic> msg) {
-    final data = msg['data'];
-    if (data is! String) return null;
-    Object? j;
-    try {
-      j = jsonDecode(data);
-    } on FormatException {
-      return null;
-    }
-    if (j is! Map) return null;
-    final id = j['id'];
-    if (id is! String || id.isEmpty) return null;
-    return CommandGoal(id, j.cast<String, dynamic>());
+    final id = msg['id'];
+    return id is String && id.isNotEmpty ? CommandGoal(id, msg) : null;
   }
 
   String text(String key) {
@@ -62,18 +51,15 @@ class CommandGoal {
 }
 
 /// The result message for [id].
-Map<String, dynamic> commandResult(String id, String status, [String? reason]) => {
-      'data': jsonEncode({'id': id, 'status': status, 'reason': ?reason}),
-    };
+Map<String, dynamic> commandResult(String id, String status, [String? reason]) =>
+    {'id': id, 'status': status, 'reason': ?reason};
 
 /// The photo ([jpeg]) answering the `/camera/snapshot` goal [id].
 Map<String, dynamic> snapshotResult(String id, List<int> jpeg) => {
-      'data': jsonEncode({
-        'id': id,
-        'status': CommandStatus.succeeded,
-        'mime': 'image/jpeg',
-        'data': base64Encode(jpeg),
-      }),
+      'id': id,
+      'status': CommandStatus.succeeded,
+      'mime': 'image/jpeg',
+      'data': base64Encode(jpeg),
     };
 
 /// Why [text] is not read aloud, or null when it is.

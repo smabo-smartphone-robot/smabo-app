@@ -1,13 +1,13 @@
-/// Differential-drive odometry (port of the earlier Python server's odometry.py).
+/// Differential-drive odometry.
 ///
 /// Pure: [Odometry.integrate] returns plain values; frames.dart turns them
 /// into a rosbridge `/odom` frame. Wheel geometry, covariance and frame names
-/// come from the robot's base ([Odometry.base], base.dart).
+/// come from the mobile robot's settings ([Odometry.robot], mobile_robot.dart).
 library;
 
 import 'dart:math' as math;
 
-import 'base.dart';
+import 'mobile_robot.dart';
 
 const _big = 1e6; // variance for unmeasured DoF (z, roll, pitch)
 
@@ -49,12 +49,12 @@ class OdomResult {
 
 class Odometry {
   double x = 0, y = 0, theta = 0;
-  Base base = const Base();
+  MobileRobot robot = const MobileRobot();
 
   /// Integrate one wheel-velocity sample (m/s, s); null if [dt] <= 0.
   OdomResult? integrate(double vLeft, double vRight, double dt) {
     if (dt <= 0) return null;
-    final sep = base.wheelSeparation ?? 0.13;
+    final sep = robot.wheelSeparation ?? 0.13;
     final dL = vLeft * dt, dR = vRight * dt;
     final dCenter = (dL + dR) / 2.0;
     final dTheta = (dR - dL) / sep;
@@ -64,9 +64,9 @@ class Odometry {
     theta = math.atan2(math.sin(theta), math.cos(theta));
     return OdomResult(
       x, y, theta, dCenter / dt, dTheta / dt,
-      base.covariance,
-      base.odomFrame ?? 'odom',
-      base.baseFrame ?? 'base_link',
+      robot.covariance,
+      robot.odomFrame ?? 'odom',
+      robot.baseFrame ?? 'base_link',
     );
   }
 }

@@ -14,7 +14,7 @@ import '../../core/i18n/i18n.dart';
 /// The face mode: two eyes filling the screen.
 ///
 /// Random mode wanders the pupils on independent timers; follow mode tracks
-/// the `/look_at` gaze target received from the server. Both modes blink
+/// the `/robot_face/look_at` gaze target received from the server. Both modes blink
 /// periodically. The current gaze is smoothly tweened toward the target so
 /// movement looks natural.
 class FaceScreen extends StatefulWidget {

@@ -1,14 +1,14 @@
-/// Who may drive: one browser at a time (port of the earlier Python server's control.py).
+/// Who may drive: one browser at a time.
 ///
 /// Several browsers can watch, but only the holder sends `/cmd_vel` and
-/// `/servo/command`. The first browser that sends one gets control; others
+/// `/joint_trajectory`. The first browser that sends one gets control; others
 /// see who drives and may take over (`{"op": "control", "action": "claim"}`).
 /// A zero `/cmd_vel` always goes through. Pure logic: connections are any objects.
 library;
 
 import 'dart:convert';
 
-const controlTopics = {'/cmd_vel', '/servo/command'};
+const controlTopics = {'/cmd_vel', '/joint_trajectory'};
 
 /// A `/cmd_vel` with every speed zero (allowed from any browser).
 bool isStop(Map<String, dynamic> frame) {

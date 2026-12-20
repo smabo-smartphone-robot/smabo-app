@@ -231,7 +231,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
     ];
   }
 
-  /// Rename the expression. Names are unique (ignoring case): `/expression`
+  /// Rename the expression. Names are unique (ignoring case): `/robot_face/expression`
   /// and smabo-web pick expressions by name.
   Future<void> _renameDialog() async {
     final ctrl =
@@ -247,7 +247,7 @@ class _FaceSettingsScreenState extends State<FaceSettingsScreen> {
             controller: ctrl,
             autofocus: true,
             decoration: InputDecoration(
-                helperText: '/expression selects it by this name',
+                helperText: '/robot_face/expression selects it by this name',
                 errorText: error),
           ),
           actions: [

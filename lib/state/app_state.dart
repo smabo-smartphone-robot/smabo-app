@@ -337,7 +337,7 @@ class AppState extends ChangeNotifier {
       case '/vision/config':
         vision.handleConfig(m.msg);
         break;
-      case '/joints':
+      case '/joint_info':
         vision.handleJoints(m.msg);
         break;
       case '/joint_states':
@@ -357,10 +357,10 @@ class AppState extends ChangeNotifier {
       case '/webrtc/preview':
         webrtc.handlePreview(m.msg);
         break;
-      case '/webrtc/web_answer':
+      case '/webrtc/preview/answer':
         webrtc.handleWebAnswer(m.msg);
         break;
-      case '/webrtc/web_ice':
+      case '/webrtc/preview/ice_candidate':
         webrtc.handleWebIce(m.msg);
         break;
       case RosTopics.serverInfo:
@@ -377,7 +377,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// `/look_at` (from an extension, or the app's own vision): move the gaze.
+  /// `/robot_face/look_at` (from an extension, or the app's own vision): move the gaze.
   void _applyLookAt(Map<String, dynamic> msg) {
     final g = RosMessages.parseLookAt(msg);
     if (g != null && _eyeMode == EyeMode.follow) {
@@ -437,7 +437,7 @@ class AppState extends ChangeNotifier {
         commandResult(id, CommandStatus.aborted, CommandReason.stopped));
   }
 
-  /// `/expression`: switch the face; the result goes to `/expression/result`.
+  /// `/robot_face/expression`: switch the face; the result goes to `/robot_face/expression/result`.
   void _setExpressionWithResult(String name, String? id) {
     void result(String status, [String? reason]) {
       if (id != null) {
@@ -509,14 +509,14 @@ class AppState extends ChangeNotifier {
   }
 
   void _applyWithheld() => hub.extWithheld = {
-        if (!settings.sendText) '/speech/recognized',
+        if (!settings.sendText) '/speech_to_text',
         if (!settings.sendAudio && hub.speechSource != 'extension') '/speech/audio',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
         if (!settings.sendOdom) '/odom',
-        if (!settings.sendWheelVel) '/wheel_vel',
+        if (!settings.sendWheelVel) '/wheel_vels',
       };
 
-  /// Whether the server works out the odometry (`/odom`) from `/wheel_vel`.
+  /// Whether the server works out the odometry (`/odom`) from `/wheel_vels`.
   void _applyOdom() => hub.odomEnabled = settings.odomEnabled;
 
   Future<void> setOdomEnabled(bool on) async {
@@ -554,7 +554,7 @@ class AppState extends ChangeNotifier {
 
   /// The phone recognised an utterance after the wake word.
   void _onSpeechRecognized(String text) {
-    _publishToServer('/speech/recognized', {'data': text});
+    _publishToServer('/speech_to_text', {'text': text});
   }
 
   /// A recorded utterance (base64 WAV) for speech recognition outside the

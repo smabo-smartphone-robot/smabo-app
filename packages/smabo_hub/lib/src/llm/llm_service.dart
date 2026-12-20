@@ -41,7 +41,7 @@ class LlmService {
   /// Speech recognition: not the LLM's, only kept in the same place ([useStore]).
   final SpeechInput speech;
 
-  /// `/llm/input` from extensions.
+  /// `/llm/prompt` from extensions.
   late final LlmInbox inbox;
   late final ToolExecutor tools;
   final LlmConfig config;
@@ -50,7 +50,7 @@ class LlmService {
   late final McpServer mcp;
   LlmConfigStore? _store;
 
-  /// Each exchange's outcome (the hub sends it as `/llm/reply`).
+  /// Each exchange's outcome (the hub sends it as `/llm/response`).
   void Function(AgentReply)? onReply;
 
   final _changes = StreamController<void>.broadcast();
