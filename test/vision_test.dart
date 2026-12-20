@@ -1,4 +1,4 @@
-// The app's image processing against the earlier Python server's `vision.py`.
+// The app's image processing.
 // Expected values were taken by running that vision.py on test/fixtures/vision_scene.png
 // (QR "smabo-test", a red circle, ArUco DICT_4X4_50 id 7) and on the same inputs.
 import 'dart:io';
@@ -8,7 +8,7 @@ import 'package:smabo/core/vision/detectors.dart';
 import 'package:smabo/core/vision/vision_logic.dart';
 
 void main() {
-  group('detectors (same results as the earlier Python version)', () {
+  group('detectors', () {
     final scene = File('test/fixtures/vision_scene.png').readAsBytesSync();
     final det = Detectors(faceCascadePath: 'assets/vision/haarcascade_frontalface_default.xml');
 

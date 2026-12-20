@@ -143,7 +143,7 @@ final eyeFields = <FaceField<EyeAppearance>>[
 ];
 
 final expressionFields = <FaceField<FaceExpression>>[
-  FaceField('name', 'string', 'Name (unique: /expression picks it by name)',
+  FaceField('name', 'string', 'Name (unique: /robot_face/expression picks it by name)',
       get: (x) => x.name, set: (x, v) => x.name = v as String),
   FaceField('background', 'color', 'Background (also the eyelids)',
       get: (x) => colorToHex(x.config.backgroundColor),

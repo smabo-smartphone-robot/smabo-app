@@ -1,7 +1,7 @@
 /// Which parts of the robot are there, told from the data they send.
 ///
 /// The hub sees the data of any device that moves the robot, so this works for
-/// an ESP32 with older firmware and for other robots too. What only the device
+/// robots without an ESP32 too. What only the device
 /// can know (the servo board) comes from its `GET /status`, when it has one.
 library;
 
@@ -27,7 +27,7 @@ class PartsSeen {
 }
 
 /// The parts in words. [scanning]: LiDAR data comes now. [wheelSensors]: the
-/// base measures its wheels now; null when it has none to tell about (it knows
+/// robot measures its wheels now; null when it has none to tell about (it knows
 /// its own position). [servosSilent]: there are servos and they do not read
 /// their positions. [status]: the device's `GET /status`, or null.
 Map<String, String> partsInWords(

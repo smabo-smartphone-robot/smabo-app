@@ -1,6 +1,4 @@
-/// Protocol check on connect: the clients' `/hello` and the hub's `/server/info`
-/// (port of the earlier Python server's hello.py; the hub answers on the same topic, so
-/// clients need not know whether a PC server or the phone hub answers).
+/// Protocol check on connect: the clients' `/hello` and the hub's `/server/info`.
 library;
 
 import 'dart:convert';
@@ -18,11 +16,11 @@ class Hello {
   final String? program;
 
   factory Hello.parse(Map<String, dynamic> frame) {
-    final d = frames.dataJson(frame);
+    final d = frames.msgOf(frame);
     return Hello(d['protocol'] is int ? d['protocol'] as int : null,
-        d['client'] is String ? d['client'] as String : null,
-        d['version'] is String ? d['version'] as String : null,
-        d['program'] is String ? d['program'] as String : null);
+        frames.textOf(d, 'client'),
+        frames.textOf(d, 'version'),
+        frames.textOf(d, 'program'));
   }
 
   bool get compatible => protocol == HubTables.version;

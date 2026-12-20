@@ -41,7 +41,7 @@ enum VoiceState { idle, listeningForWake, recognizing }
 ///
 /// The platform's recogniser ([speech_to_text]) spots the wake word. Once heard,
 /// the same recogniser transcribes the next utterance and emits the text on
-/// [onRecognized] (the app publishes it as `/speech/recognized`).
+/// [onRecognized] (the app publishes it as `/speech_to_text`).
 ///
 /// When [recordAudio] is on (to send the audio outside, for speech recognition
 /// there), the utterance is instead **recorded** ([record], 16 kHz mono PCM)

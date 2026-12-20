@@ -1,5 +1,4 @@
-/// OpenCV detectors (dartcv4): the CV half of the earlier Python server's
-/// `vision.py`, with the same parameters, so results match it.
+/// OpenCV detectors (dartcv4).
 ///
 /// Runs anywhere dartcv4 runs (the phone, or `flutter test` on a PC). Kept free
 /// of Flutter so it can run in a background isolate.
@@ -13,7 +12,7 @@ import 'package:dartcv4/dartcv.dart' as cv;
 import 'vision_logic.dart';
 
 /// Frames wider than this are downscaled before detection (bboxes are scaled
-/// back), as the earlier Python version's DETECT_MAX_W.
+/// back).
 const detectMaxW = 640;
 
 /// Dictionaries scanned when `aruco_dict` is "ALL" / "ANY" / "AUTO".

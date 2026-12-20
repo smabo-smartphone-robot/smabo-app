@@ -1,4 +1,4 @@
-// The face screen's talk button (listening no longer starts by tapping the face).
+// The face screen's talk button.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

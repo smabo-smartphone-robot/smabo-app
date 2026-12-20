@@ -3,7 +3,7 @@ library;
 
 export 'src/control.dart' show Control, controlTopics, isStop;
 export 'src/arm.dart' show ArmPlan, ArmShape, ArmSolver, ArmStep, Gripper, KeepOut, Vec;
-export 'src/base.dart' show Base;
+export 'src/mobile_robot.dart' show MobileRobot;
 export 'src/joints.dart' show Joint, JointList;
 export 'src/hub.dart' show Hub, hubName, roleOfFrame, roleOfTopic, stripPrefix;
 export 'src/obstacles.dart' show BodySize, Mount, Obstacles, Way;

@@ -43,7 +43,7 @@ class Robot {
       }
       c.inbox.clear();
       x += v * 0.025;
-      c.send(pub('/esp32/wheel_vel', {'left': v, 'right': v, 'dt': 0.025}));
+      c.send(pub('/esp32/wheel_vels', {'left': v, 'right': v, 'dt': 0.025}));
       tell(x).forEach((topic, msg) => c.send(pub('/esp32$topic', msg)));
     });
   }
@@ -191,10 +191,10 @@ void main() {
       r.stop();
     });
 
-    test('/sensors: to web and ext, also later; a device may tell its own; not to the app', () async {
+    test('/sensor_info: to web and ext, also later; a device may tell its own; not to the app', () async {
       List<Map> sent(List<Map<String, dynamic>> frames) => [
             for (final f in frames)
-              if (f['topic'] == '/sensors') jsonDecode((f['msg'] as Map)['data'] as String) as Map
+              if (f['topic'] == '/sensor_info') f['msg'] as Map
           ];
       final w = await web(hub), a = await app(hub), e = await esp32(hub);
       await w.drain();
@@ -203,7 +203,7 @@ void main() {
       e.send(cfg);
       expect(sent(await w.drain()).single['sensors'], [{'name': 'laser', 'x': 0.0, 'y': 0.0, 'yaw': 0.0}]);
       final pi = await esp32(hub); // a computer with only a sensor
-      pi.send(pub('/esp32/sensors', {'data': jsonEncode({'sensors': [{'name': 'door', 'x': 0.1}]})}));
+      pi.send(pub('/esp32/sensor_info', {'sensors': [{'name': 'door', 'x': 0.1}]}));
       pi.send(pub('/esp32/range', range('door', 0.5)));
       final got = await w.drain();
       expect([for (final s in sent(got).single['sensors'] as List) s['name']], ['laser', 'door']);

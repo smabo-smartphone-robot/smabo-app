@@ -1,4 +1,4 @@
-// Routing, ported from the earlier Python server's tests, plus the extension.
+// Routing, and the extension.
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,26 +55,26 @@ void main() {
     final a = await app(hub);
     final w = await web(hub);
     await w.drain(50);
-    w.send(pub('/web/expression', {'data': 'Angry'}));
-    expect(await a.drain(), anyElement(equals(pub('/expression', {'data': 'Angry'}))));
-    expect(topics(await e.drain()), isNot(contains('/expression')));
+    w.send(pub('/web/robot_face/expression', {'data': 'Angry'}));
+    expect(await a.drain(), anyElement(equals(pub('/robot_face/expression', {'data': 'Angry'}))));
+    expect(topics(await e.drain()), isNot(contains('/robot_face/expression')));
   });
 
-  test('ESP32 config sets the odometry; /wheel_vel becomes /odom', () async {
+  test('ESP32 config sets the odometry; /wheel_vels becomes /odom', () async {
     final e = await esp32(hub);
     final w = await web(hub);
     await w.drain(50);
     e.send(pub('/esp32/config', {'data': jsonEncode({'dc': {'wheel_separation': 0.5}})}));
     // turning in place: wz = (right - left) / separation = 0.2 / 0.5
-    e.send(pub('/esp32/wheel_vel', {'left': -0.1, 'right': 0.1, 'dt': 0.1}));
+    e.send(pub('/esp32/wheel_vels', {'left': -0.1, 'right': 0.1, 'dt': 0.1}));
     final got = await w.drain();
-    expect(topics(got), containsAll(['/config', '/odom', '/wheel_vel']));
+    expect(topics(got), containsAll(['/config', '/odom', '/wheel_vels']));
     final odom = got.lastWhere((f) => f['topic'] == '/odom');
     expect(((odom['msg'] as Map)['twist']['twist']['angular']['z'] as num), closeTo(0.4, 1e-6));
-    expect(got.lastWhere((f) => f['topic'] == '/wheel_vel')['msg'], {'left': -0.1, 'right': 0.1, 'dt': 0.1});
+    expect(got.lastWhere((f) => f['topic'] == '/wheel_vels')['msg'], {'left': -0.1, 'right': 0.1, 'dt': 0.1});
   });
 
-  test('with the odometry off, /wheel_vel passes on and no /odom is made', () async {
+  test('with the odometry off, /wheel_vels passes on and no /odom is made', () async {
     final e = await esp32(hub);
     final w = await web(hub);
     final x = await ext(hub);
@@ -82,13 +82,13 @@ void main() {
     await w.drain(0);
     await x.drain(0);
     hub.odomEnabled = false;
-    e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+    e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
     for (final got in [topics(await w.drain()), topics(await x.drain())]) {
-      expect(got, contains('/wheel_vel'));
+      expect(got, contains('/wheel_vels'));
       expect(got, isNot(contains('/odom')));
     }
     hub.odomEnabled = true;
-    e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+    e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
     expect(topics(await w.drain()), contains('/odom'));
   });
 
@@ -118,7 +118,7 @@ void main() {
     expect(i.first['protocol'], HubTables.version);
     expect(i.first['ext'], false);
     await w.drain(0);
-    e.send(pub('/esp32/hello', {'data': jsonEncode({'protocol': HubTables.version, 'client': 'smabo-esp32', 'version': '0.1.0'})}));
+    e.send(pub('/esp32/hello', {'protocol': HubTables.version, 'client': 'smabo-esp32', 'version': '0.1.0'}));
     expect(info(await e.drain()), isNotEmpty);
     final notes = [for (final f in await w.drain()) if (f['event'] == 'hello') f];
     expect(notes, [
@@ -135,7 +135,7 @@ void main() {
     final w = await web(hub);
     await w.drain(50);
     await e.drain(0);
-    a.send(pub('/app/hello', {'data': jsonEncode({'protocol': 0, 'client': 'smabo-app', 'version': '0.0.9'})}));
+    a.send(pub('/app/hello', {'protocol': 0, 'client': 'smabo-app', 'version': '0.0.9'}));
     final notes = [for (final f in await w.drain()) if (f['event'] == 'hello') f];
     expect(notes.first['ok'], false);
     expect(notes.first['expected'], HubTables.version);
@@ -147,20 +147,20 @@ void main() {
       final a = await app(hub);
       final w = await web(hub);
       await a.drain(50);
-      w.send(pub('/web/webrtc/preview', {'data': jsonEncode({'on': true, 'peer': 'p1'})}));
+      w.send(pub('/web/webrtc/preview', {'enabled': true, 'peer': 'p1'}));
       expect(topics(await a.drain()), contains('/webrtc/preview'));
-      a.send(pub('/app/webrtc/web_offer', {'data': jsonEncode({'peer': 'p1', 'sdp': 'x'})}));
-      expect(topics(await w.drain()), contains('/webrtc/web_offer'));
+      a.send(pub('/app/webrtc/preview/offer', {'peer': 'p1', 'sdp': 'x'}));
+      expect(topics(await w.drain()), contains('/webrtc/preview/offer'));
     });
 
     test('a closed browser stops its preview at the app', () async {
       final a = await app(hub);
       final w = await web(hub);
-      w.send(pub('/web/webrtc/preview', {'data': jsonEncode({'on': true, 'peer': 'p9'})}));
+      w.send(pub('/web/webrtc/preview', {'enabled': true, 'peer': 'p9'}));
       await a.drain();
       await w.close();
       final off = (await a.drain()).where((f) => f['topic'] == '/webrtc/preview').toList();
-      expect(jsonDecode((off.single['msg'] as Map)['data'] as String), {'on': false, 'peer': 'p9'});
+      expect(off.single['msg'], {'enabled': false, 'peer': 'p9'});
     });
   });
 
@@ -182,9 +182,9 @@ void main() {
       a.send(pub('/app/vision/config', {'data': '{"mode": "face"}'}));
       a.send(pub('/app/vision/detections', {'detections': []}));
       a.send(pub('/app/vision/markers', {'data': '7'}));
-      a.send(pub('/app/servo/command', {'joint_names': ['head_pan']}));
+      a.send(pub('/app/joint_trajectory', {'joint_names': ['head_pan']}));
       a.send(pub('/app/cmd_vel', twist));
-      expect(topics(await e.drain()), ['/servo/command', '/cmd_vel']);
+      expect(topics(await e.drain()), ['/joint_trajectory', '/cmd_vel']);
       expect(topics(await w.drain()), ['/vision/config', '/vision/detections', '/vision/markers']);
     });
 
@@ -211,23 +211,23 @@ void main() {
       expect(info(await w.drain()).last['ext'], true);
       await x.drain(0);
       e.send(pub('/esp32/scan', {'ranges': [1.0]}));
-      e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       a.send(pub('/app/imu/data', {'x': 1}));
-      w.send(pub('/web/nav/command', {'data': '{"op": "stop"}'}));
+      w.send(pub('/web/initialpose', {}));
       w.send(pub('/web/vision/config', {'data': '{}'}));
       final got = topics(await x.drain());
-      expect(got, containsAll(['/scan', '/wheel_vel', '/odom', '/imu/data']));
+      expect(got, containsAll(['/scan', '/wheel_vels', '/odom', '/imu/data']));
       // the Nav tab talks to the PC's rosbridge itself; nothing comes through the hub
-      expect(got, isNot(contains('/nav/command')));
+      expect(got, isNot(contains('/initialpose')));
       expect(got, isNot(contains('/vision/config')));
 
       await e.drain(0);
       await a.drain(0);
       x.send(pub('/ext/cmd_vel', twist));
-      x.send(pub('/ext/look_at', {'pose': {}}));
+      x.send(pub('/ext/robot_face/look_at', {'pose': {}}));
       x.send(pub('/ext/map', {'info': {}})); // not in the table: still reaches the browsers
       expect(topics(await e.drain()), ['/cmd_vel']);
-      expect(topics(await a.drain()), ['/look_at']);
+      expect(topics(await a.drain()), ['/robot_face/look_at']);
       expect(topics(await w.drain()), contains('/map'));
     });
 
@@ -240,19 +240,19 @@ void main() {
       for (final c in [a, w, x, e]) {
         await c.drain(0);
       }
-      x.send(pub('/ext/speech/say', {'data': '{"id":"r1","text":"hi"}'}));
-      w.send(pub('/web/expression', {'data': '{"id":"w1","name":"happy"}'}));
-      expect(topics(await a.drain()), ['/speech/say', '/expression']);
+      x.send(pub('/ext/speech/say', {'id': 'r1', 'text': 'hi'}));
+      w.send(pub('/web/robot_face/expression', {'id': 'w1', 'name': 'happy'}));
+      expect(topics(await a.drain()), ['/speech/say', '/robot_face/expression']);
       expect(topics(await e.drain()), isEmpty);
 
-      a.send(pub('/app/speech/say/result', {'data': '{"id":"r1","status":"succeeded"}'}));
-      a.send(pub('/app/expression/result', {'data': '{"id":"w1","status":"succeeded"}'}));
+      a.send(pub('/app/speech/say/result', {'id': 'r1', 'status': 'succeeded'}));
+      a.send(pub('/app/robot_face/expression/result', {'id': 'w1', 'status': 'succeeded'}));
       a.send(pub('/app/phone/config', {'data': '{}'}));
       a.send(pub('/app/vision/config', {'data': '{}'}));
       expect(topics(await w.drain()),
-          containsAll(['/speech/say/result', '/expression/result', '/phone/config', '/vision/config']));
+          containsAll(['/speech/say/result', '/robot_face/expression/result', '/phone/config', '/vision/config']));
       expect(topics(await x.drain()),
-          containsAll(['/speech/say/result', '/expression/result', '/phone/config', '/vision/config']));
+          containsAll(['/speech/say/result', '/robot_face/expression/result', '/phone/config', '/vision/config']));
     });
 
     test("ext sees copies of web's and app's commands under /observed", () async {
@@ -265,12 +265,12 @@ void main() {
       w.send(pub('/web/cmd_vel', twist));
       w.send(pub('/web/speech/say', {'data': 'hi'}));
       w.send(pub('/web/ping', {'data': '1'})); // not a command
-      a.send(pub('/app/servo/command', {'joint_names': [], 'points': []}));
+      a.send(pub('/app/joint_trajectory', {'joint_names': [], 'points': []}));
       final got = await x.drain();
-      expect(topics(got), ['/observed/web/cmd_vel', '/observed/web/speech/say', '/observed/app/servo/command']);
+      expect(topics(got), ['/observed/web/cmd_vel', '/observed/web/speech/say', '/observed/app/joint_trajectory']);
       expect(got.first['msg'], twist);
       // the robot still gets them as before
-      expect(topics(await e.drain()), containsAll(['/cmd_vel', '/servo/command']));
+      expect(topics(await e.drain()), containsAll(['/cmd_vel', '/joint_trajectory']));
       expect(topics(await a.drain()), contains('/speech/say'));
     });
 
@@ -305,9 +305,9 @@ void main() {
       var exts = info(await w.drain()).last['exts'] as List;
       expect(exts, hasLength(1));
       expect(exts.first['addr'], '127.0.0.1');
-      expect(exts.first['client'], isNull);
+      expect(exts.first['client'], '');
       expect(exts.first['since'], isA<int>());
-      x.send(pub('/ext/hello', {'data': jsonEncode({'protocol': HubTables.version, 'client': 'smabo-ros-bridge', 'version': '0.4.0'})}));
+      x.send(pub('/ext/hello', {'protocol': HubTables.version, 'client': 'smabo-ros-bridge', 'version': '0.4.0'}));
       await Future<void>.delayed(const Duration(milliseconds: 50));
       exts = info(await w.drain()).last['exts'] as List;
       expect(exts.first['client'], 'smabo-ros-bridge');
@@ -328,36 +328,36 @@ void main() {
       final x = await ext(hub);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await x.drain(0);
-      a.send(pub('/app/speech/recognized', {'data': 'hello'}));
+      a.send(pub('/app/speech_to_text', {'text': 'hello'}));
       a.send(pub('/app/vision/detections', {'detections': []}));
-      expect(topics(await x.drain()), containsAll(['/speech/recognized', '/vision/detections']));
+      expect(topics(await x.drain()), containsAll(['/speech_to_text', '/vision/detections']));
 
-      hub.extWithheld = {'/speech/recognized'};
-      a.send(pub('/app/speech/recognized', {'data': 'hello'}));
+      hub.extWithheld = {'/speech_to_text'};
+      a.send(pub('/app/speech_to_text', {'text': 'hello'}));
       a.send(pub('/app/vision/markers', {'markers': []}));
       final got = topics(await x.drain());
       expect(got, contains('/vision/markers'));
-      expect(got, isNot(contains('/speech/recognized')));
+      expect(got, isNot(contains('/speech_to_text')));
     });
 
-    test('ext gets /odom and /wheel_vel unless they are withheld; web always does', () async {
+    test('ext gets /odom and /wheel_vels unless they are withheld; web always does', () async {
       final e = await esp32(hub);
       final w = await web(hub);
       final x = await ext(hub);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await w.drain(0);
       await x.drain(0);
-      hub.extWithheld = {'/wheel_vel'};
-      e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      hub.extWithheld = {'/wheel_vels'};
+      e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       var got = topics(await x.drain());
       expect(got, contains('/odom'));
-      expect(got, isNot(contains('/wheel_vel')));
-      expect(topics(await w.drain()), containsAll(['/odom', '/wheel_vel']));
+      expect(got, isNot(contains('/wheel_vels')));
+      expect(topics(await w.drain()), containsAll(['/odom', '/wheel_vels']));
 
       hub.extWithheld = {'/odom'};
-      e.send(pub('/esp32/wheel_vel', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       got = topics(await x.drain());
-      expect(got, contains('/wheel_vel'));
+      expect(got, contains('/wheel_vels'));
       expect(got, isNot(contains('/odom')));
     });
   });

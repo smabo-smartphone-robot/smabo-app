@@ -2,7 +2,7 @@
 
 /// smabo-app's side of the protocol (see ros_compat.dart).
 class ProtocolTables {
-  static const version = 3;
+  static const version = 4;
   static const sourcePrefix = '/app';
 
   /// Canonical topics the app publishes (sent as `/app<topic>`), with types.
@@ -10,37 +10,37 @@ class ProtocolTables {
     '/imu/data': 'sensor_msgs/msg/Imu',
     '/gps/fix': 'sensor_msgs/msg/NavSatFix',
     '/speech/audio': 'smabo_interfaces/msg/SpeechAudio',
-    '/webrtc/offer': 'std_msgs/msg/String',
-    '/webrtc/app_ice': 'std_msgs/msg/String',
+    '/webrtc/offer': 'smabo_interfaces/msg/SessionDescription',
+    '/webrtc/ice_candidate': 'smabo_interfaces/msg/IceCandidate',
     '/phone/config': 'std_msgs/msg/String',
     '/phone/config_url': 'std_msgs/msg/String',
-    '/speech/recognized': 'smabo_interfaces/msg/SpeechText',
-    '/webrtc/web_offer': 'std_msgs/msg/String',
+    '/speech_to_text': 'smabo_interfaces/msg/SpeechText',
+    '/webrtc/preview/offer': 'smabo_interfaces/msg/SessionDescription',
     '/vision/config': 'std_msgs/msg/String',
     '/vision/detections': 'vision_msgs/msg/Detection2DArray',
-    '/vision/markers': 'std_msgs/msg/String',
+    '/vision/markers': 'smabo_interfaces/msg/Markers',
     '/cmd_vel': 'geometry_msgs/msg/Twist',
-    '/servo/command': 'trajectory_msgs/msg/JointTrajectory',
-    '/hello': 'std_msgs/msg/String',
-    '/speech/say/result': 'std_msgs/msg/String',
-    '/expression/result': 'std_msgs/msg/String',
-    '/camera/snapshot/result': 'std_msgs/msg/String',
+    '/joint_trajectory': 'trajectory_msgs/msg/JointTrajectory',
+    '/hello': 'smabo_interfaces/msg/Hello',
+    '/speech/say/result': 'smabo_interfaces/msg/CommandResult',
+    '/robot_face/expression/result': 'smabo_interfaces/msg/CommandResult',
+    '/camera/snapshot/result': 'smabo_interfaces/msg/CameraSnapshotResult',
   };
 
   /// Canonical topics the app reads, with types.
   static const subscribe = <String, String>{
-    '/expression': 'std_msgs/msg/String',
-    '/look_at': 'geometry_msgs/msg/PoseStamped',
-    '/speech/say': 'std_msgs/msg/String',
-    '/camera/snapshot': 'std_msgs/msg/String',
-    '/webrtc/answer': 'std_msgs/msg/String',
-    '/webrtc/preview': 'std_msgs/msg/String',
-    '/webrtc/web_answer': 'std_msgs/msg/String',
-    '/webrtc/web_ice': 'std_msgs/msg/String',
+    '/robot_face/expression': 'smabo_interfaces/msg/ExpressionCommand',
+    '/robot_face/look_at': 'geometry_msgs/msg/PoseStamped',
+    '/speech/say': 'smabo_interfaces/msg/SayCommand',
+    '/camera/snapshot': 'smabo_interfaces/msg/CameraSnapshot',
+    '/webrtc/answer': 'smabo_interfaces/msg/SessionDescription',
+    '/webrtc/preview': 'smabo_interfaces/msg/CameraPreview',
+    '/webrtc/preview/answer': 'smabo_interfaces/msg/SessionDescription',
+    '/webrtc/preview/ice_candidate': 'smabo_interfaces/msg/IceCandidate',
     '/vision/config': 'std_msgs/msg/String',
     '/config': 'std_msgs/msg/String',
     '/joint_states': 'sensor_msgs/msg/JointState',
-    '/joints': 'std_msgs/msg/String',
-    '/server/info': 'std_msgs/msg/String',
+    '/joint_info': 'smabo_interfaces/msg/JointInfo',
+    '/server/info': 'smabo_interfaces/msg/ServerInfo',
   };
 }

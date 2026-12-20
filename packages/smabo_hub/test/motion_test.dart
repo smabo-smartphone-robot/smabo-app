@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 import 'helpers.dart';
 
 Map<String, dynamic> data(Map<String, dynamic> frame) =>
-    (jsonDecode((frame['msg'] as Map)['data'] as String) as Map).cast<String, dynamic>();
+    (frame['msg'] as Map).cast<String, dynamic>();
 
 Map<String, dynamic> config({String drive = 'encoder', bool servos = true}) => {
       'modes': {'encoder_drive': drive == 'encoder', 'dc_drive': drive == 'dc', 'servos': servos},
@@ -32,13 +32,13 @@ class FakeRobot {
           _w = ((f['msg']['angular'] as Map)['z'] as num).toDouble();
           sent.add((_v, _w));
         }
-        if (f['topic'] == '/servo/command') servo.add((f['msg'] as Map).cast<String, dynamic>());
+        if (f['topic'] == '/joint_trajectory') servo.add((f['msg'] as Map).cast<String, dynamic>());
       }
       c.inbox.clear();
       final v = follows ? _v : 0.0, w = follows ? _w : 0.0;
       forward += v * 0.025;
       turned += w * 0.025;
-      c.send(pub('/esp32/wheel_vel', {'left': v - w * 0.065, 'right': v + w * 0.065, 'dt': 0.025}));
+      c.send(pub('/esp32/wheel_vels', {'left': v - w * 0.065, 'right': v + w * 0.065, 'dt': 0.025}));
     });
   }
   final TestWs c;
@@ -116,12 +116,12 @@ void main() {
       expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.movesNotAllowed);
       hub.llm.tools.permissions.allowMotion = true;
       expect(await names(), ['say', 'set_expression', 'get_status', 'move', 'turn', 'move_servo', 'stop']);
-      tools().motion.onBase(Base.fromEsp32(config(drive: 'off')));
+      tools().motion.onMobileRobot(MobileRobot.fromEsp32(config(drive: 'off')));
       expect(await names(), ['say', 'set_expression', 'get_status', 'move_servo', 'stop']);
       expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.driveOff);
       final off = config(drive: 'off', servos: false);
       tools().motion
-        ..onBase(Base.fromEsp32(off))
+        ..onMobileRobot(MobileRobot.fromEsp32(off))
         ..onJoints(JointList.fromEsp32(off));
       expect(await names(), ['say', 'set_expression', 'get_status']);
       await r.close();
@@ -262,24 +262,22 @@ void main() {
   });
 
   group('extensions', () {
-    test('a moving tool runs one at a time, and stop sends /tool/cancel', () async {
+    test('a moving tool runs one at a time, and stop sends /tools/cancel', () async {
       final e = await ext(hub);
-      e.send(pub('/ext/tools', {
-        'data': jsonEncode([
-          {'name': 'go_to', 'description': 'd', 'inputSchema': {'type': 'object'}, '_meta': {'smabo/moves': true}},
-        ])
-      }));
+      e.send(pub('/ext/tools/list', {'tools': [
+          {'name': 'go_to', 'description': 'd', 'moves': true},
+        ]}));
       await until(() => e.inbox.any((f) => f['topic'] == '/tools/status'));
       e.inbox.clear();
       expect(await names(), containsAll(['go_to', 'stop']));
       final going = call('go_to');
-      await until(() => e.inbox.any((f) => f['topic'] == '/tool/call'));
-      final id = data(e.inbox.firstWhere((f) => f['topic'] == '/tool/call'))['id'];
+      await until(() => e.inbox.any((f) => f['topic'] == '/tools/call'));
+      final id = data(e.inbox.firstWhere((f) => f['topic'] == '/tools/call'))['id'];
       expect(tools().moving, 'go_to');
       expect((await call('stop')).ok, isTrue);
       expect((await going).reason, ToolReason.stopped);
-      await until(() => e.inbox.any((f) => f['topic'] == '/tool/cancel'));
-      expect(data(e.inbox.firstWhere((f) => f['topic'] == '/tool/cancel')), {'id': id, 'reason': 'stopped'});
+      await until(() => e.inbox.any((f) => f['topic'] == '/tools/cancel'));
+      expect(data(e.inbox.firstWhere((f) => f['topic'] == '/tools/cancel')), {'id': id, 'reason': 'stopped'});
       expect(tools().moving, isNull);
       await e.close();
     });
@@ -346,9 +344,7 @@ void main() {
         final i = a.inbox.indexWhere((f) => f['topic'] == '/camera/snapshot');
         if (i < 0) return;
         final id = data(a.inbox.removeAt(i))['id'];
-        a.send(pub('/app/camera/snapshot/result', {
-          'data': jsonEncode({'id': id, 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'QUJD'})
-        }));
+        a.send(pub('/app/camera/snapshot/result', {'id': id, 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'QUJD'}));
       });
       return a;
     }
@@ -409,7 +405,7 @@ void main() {
     expect(parts['lidar'], startsWith('nothing comes'));
     expect(parts['encoder_left'], contains('has not counted'));
     r.c.send(pub('/esp32/scan', {'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0]}));
-    r.c.send(pub('/esp32/wheel_vel', {'left': 0, 'right': 0.05, 'dt': 0.1}));
+    r.c.send(pub('/esp32/wheel_vels', {'left': 0, 'right': 0.05, 'dt': 0.1}));
     await until(() => hub.llm.tools.senses.scanning);
     await Future<void>.delayed(const Duration(milliseconds: 30));
     parts = (await status())['parts'] as Map;

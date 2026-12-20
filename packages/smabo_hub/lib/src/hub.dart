@@ -9,30 +9,30 @@
 ///   3. `/hello` once; the hub answers on `/server/info`
 ///
 /// Routing:
-///   web   → /cmd_vel, /servo/command (one browser at a time, control.dart) and
-///           /ping → esp32; /expression, /look_at, /speech/say and the camera
+///   web   → /cmd_vel, /joint_trajectory (one browser at a time, control.dart) and
+///           /ping → esp32; /robot_face/expression, /robot_face/look_at, /speech/say and the camera
 ///           preview signalling (/webrtc/preview, web_answer, web_ice) and
 ///           /vision/config → app; a topic not in web's table is dropped
-///   app   → /cmd_vel, /servo/command (image-processing tracking) → esp32;
-///           /webrtc/offer, /webrtc/app_ice, /speech/audio → ext;
+///   app   → /cmd_vel, /joint_trajectory (image-processing tracking) → esp32;
+///           /webrtc/offer, /webrtc/ice_candidate, /speech/audio → ext;
 ///           /camera/snapshot/result stays in the hub; the rest → web
 ///           (and to ext when it reads the topic)
-///   esp32 → /wheel_vel is integrated into /odom (unless [Hub.odomEnabled] is off,
+///   esp32 → /wheel_vels is integrated into /odom (unless [Hub.odomEnabled] is off,
 ///           or the device sends its own /odom, which is then used instead);
 ///           everything → web (and ext);
 ///           /config and /joint_states also → app (the tracking needs the joints);
-///           /config also becomes the list of joints, /joints (joints.dart),
-///           → web, app and ext, and what the base can do, /base (base.dart),
-///           → web and ext, and where its distance sensors sit, /sensors
+///           /config also becomes the list of joints, /joint_info (joints.dart),
+///           → web, app and ext, and how it drives, /mobile_robot_info (mobile_robot.dart),
+///           → web and ext, and where its distance sensors sit, /sensor_info
 ///           (obstacles.dart), → web and ext (a device may send its own of any instead)
-///   ext   → /cmd_vel, /servo/command → esp32 (not held by the browsers'
-///           control, but /cmd_vel waits [handFirst] after a person drove); /expression, /look_at, /speech/say and /webrtc/answer
+///   ext   → /cmd_vel, /joint_trajectory → esp32 (not held by the browsers'
+///           control, but /cmd_vel waits [handFirst] after a person drove); /robot_face/expression, /robot_face/look_at, /speech/say and /webrtc/answer
 ///           → app; the rest → web
 ///
 /// The esp32 role is whatever moves the robot, and there may be several (an
 /// ESP32 with the wheels, a program on a PC with an arm): their joints make one
-/// list, a command goes to the device that has the joint or the base
-/// ([Hub._toDevices]), and each is forgotten when it leaves. One program may
+/// list, a command goes to the device that has the joint or that
+/// drives ([Hub._toDevices]), and each is forgotten when it leaves. One program may
 /// connect both as a device and as ext; with the same `program` in both
 /// `/hello`s it does not get its own data back.
 ///
@@ -50,9 +50,9 @@
 /// host (when it is turned on) that answers what was said to the robot
 /// (recognised where speech_input.dart says: on the phone, by a transcription
 /// API or by an extension; the LLM off changes nothing there) and text
-/// (`/llm/input`, `POST /llm/chat`), sending each answer as `/llm/reply`; the
+/// (`/llm/prompt`, `POST /llm/chat`), sending each answer as `/llm/response`; the
 /// MCP server for LLM hosts outside, and the tools extensions register on
-/// `/tools`.
+/// `/tools/list`.
 ///
 /// HTTP on the same port: the device relay (gateway.dart), the MCP server
 /// (`/mcp`), the settings of speech recognition (`/speech/config`), the tools
@@ -64,15 +64,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'base.dart';
 import 'control.dart';
 import 'frames.dart' as frames;
 import 'gateway.dart';
 import 'hello.dart';
 import 'joints.dart';
 import 'llm/agent.dart';
+import 'llm/inbox.dart';
 import 'llm/llm_service.dart';
 import 'llm/tools.dart';
+import 'mobile_robot.dart';
 import 'obstacles.dart';
 import 'speech_input.dart';
 import 'odometry.dart';
@@ -89,11 +90,11 @@ const roles = ['web', 'app', 'esp32', 'ext'];
 
 // Topics a device publishes to say where its REST API is (kept for the relay)
 const _urlTopics = {'esp32': '/config_url', 'app': '/phone/config_url'};
-const _webToApp = {'/webrtc/preview', '/webrtc/web_answer', '/webrtc/web_ice', '/vision/config'};
+const _webToApp = {'/webrtc/preview', '/webrtc/preview/answer', '/webrtc/preview/ice_candidate', '/vision/config'};
 const _esp32ToApp = {'/config', '/joint_states'};
-const _appToExt = {'/webrtc/offer', '/webrtc/app_ice', '/speech/audio'};
+const _appToExt = {'/webrtc/offer', '/webrtc/ice_candidate', '/speech/audio'};
 const _extToApp = {'/webrtc/answer'};
-const _appResults = {'/speech/say/result', '/expression/result', _photo};
+const _appResults = {'/speech/say/result', '/robot_face/expression/result', _photo};
 const _photo = '/camera/snapshot/result'; // kept in the hub: only the tool `look` gets it
 
 /// Remove a source prefix (e.g. `/web`) from a topic.
@@ -147,13 +148,13 @@ class Conn {
   String name = '';
   final Set<String> previewPeers = {};
 
-  /// What it says itself (`/joints`, `/base`, `/sensors`, `/odom`) instead of the hub
-  /// working it out from its `/config` and `/wheel_vel`.
+  /// What it says itself (`/joint_info`, `/mobile_robot_info`, `/sensor_info`, `/odom`) instead of the hub
+  /// working it out from its `/config` and `/wheel_vels`.
   final Set<String> own = {};
 
-  /// A device's joints and base, as it said or from its `/config`.
+  /// A device's joints and how it drives, as it said or from its `/config`.
   JointList? joints;
-  Base? base;
+  MobileRobot? mobile;
 
   /// Where its distance sensors sit.
   List<Mount> sensors = const [];
@@ -190,7 +191,7 @@ class Hub {
   final control = Control();
   final odom = Odometry();
 
-  /// Off: `/wheel_vel` is passed on as it is and no `/odom` is made (a
+  /// Off: `/wheel_vels` is passed on as it is and no `/odom` is made (a
   /// program outside may integrate it itself).
   bool odomEnabled = true;
   int _webCount = 0;
@@ -203,9 +204,9 @@ class Hub {
   final Map<String, (String, Conn)> _deviceUrls = {};
   // The app's image-processing settings, for browsers that join later
   String? _visionConfigFrame;
-  // What the robot is (/joints, /base, /sensors) as last sent
+  // What the robot is (/joint_info, /mobile_robot_info, /sensor_info) as last sent
   final Map<String, String> _robot = {};
-  Conn? _baseFrom; // the device that drives
+  Conn? _driver; // the device that drives
   // Where the robot is, from a device's own /odom
   (double, double, double)? _ownPose;
   late final Gateway _gateway = Gateway(this);
@@ -319,24 +320,21 @@ class Hub {
 
   // ── joining and leaving ─────────────────────────────────────────────────
   String _infoFrame() => frames.pub('/server/info', {
-        'data': jsonEncode({
-          'protocol': HubTables.version,
-          'server': hubName,
-          'version': version,
-          'ext': extConnected,
-          // the outside programs: where they connect from, what they said in /hello
-          'exts': [
-            for (final c in _byRole['ext']!)
-              {
-                'addr': c.remote,
-                'client': c.hello?.client,
-                'version': c.hello?.version,
-                'since': c.since,
-              }
-          ],
-          'in_app': inApp,
-          'devices': true, // several devices, and `program` in /hello
-        })
+        'protocol': HubTables.version,
+        'server': hubName,
+        'version': version,
+        'in_app': inApp,
+        'ext': extConnected,
+        // the outside programs: where they connect from, what they said in /hello
+        'exts': [
+          for (final c in _byRole['ext']!)
+            {
+              'addr': c.remote,
+              'client': c.hello?.client ?? '',
+              'version': c.hello?.version ?? '',
+              'since': c.since,
+            }
+        ],
       });
 
   void _sendRole(String role, String text) {
@@ -390,7 +388,7 @@ class Hub {
     if (role == 'web') {
       // the camera stops sending to a closed browser
       for (final peer in c.previewPeers) {
-        _sendRole('app', frames.pub('/webrtc/preview', {'data': jsonEncode({'on': false, 'peer': peer})}));
+        _sendRole('app', frames.pub('/webrtc/preview', {'enabled': false, 'peer': peer}));
       }
       if (control.release(c)) _controlChanged();
       return;
@@ -473,7 +471,7 @@ class Hub {
   }
 
   /// Topics not handed to ext even though it reads them: what the phone's
-  /// user chose not to send outside (e.g. `/speech/recognized`).
+  /// user chose not to send outside (e.g. `/speech_to_text`).
   Set<String> extWithheld = {};
 
   /// To ext as well, when it reads [topic] (and it is not withheld).
@@ -487,15 +485,15 @@ class Hub {
   }
 
   /// A command to the device it is for: `/cmd_vel` to the one that drives,
-  /// `/servo/command` to those with the joints it names. When none is known
+  /// `/joint_trajectory` to those with the joints it names. When none is known
   /// for it, to every device.
   void _toDevices(Map<String, dynamic> frame) {
     final topic = frame['topic'], msg = frame['msg'], text = jsonEncode(frame);
     final devices = _byRole['esp32']!.toList();
     var to = <Conn>[];
-    if (topic == '/cmd_vel' && _baseFrom != null && _says('/base')) {
-      to = [_baseFrom!];
-    } else if (topic == '/servo/command' && devices.length > 1) {
+    if (topic == '/cmd_vel' && _driver != null && _says('/mobile_robot_info')) {
+      to = [_driver!];
+    } else if (topic == '/joint_trajectory' && devices.length > 1) {
       final names = msg is Map && msg['joint_names'] is List ? msg['joint_names'] as List : const [];
       to = [
         for (final d in devices)
@@ -535,10 +533,10 @@ class Hub {
     final text = jsonEncode(frame);
     if (_webToApp.contains(topic)) {
       if (topic == '/webrtc/preview') {
-        final d = frames.dataJson(frame);
+        final d = frames.msgOf(frame);
         final peer = d['peer'];
         if (peer is String) {
-          d['on'] == true ? c.previewPeers.add(peer) : c.previewPeers.remove(peer);
+          d['enabled'] == true ? c.previewPeers.add(peer) : c.previewPeers.remove(peer);
         }
       }
       _sendRole('app', text);
@@ -598,15 +596,15 @@ class Hub {
       _alsoExt(topic, text);
     }
 
-    if (topic == '/speech/recognized' && speech.config.source == 'phone') {
-      _heard(_data(frame) ?? '', tell: tell);
+    if (topic == '/speech_to_text' && speech.config.source == 'phone') {
+      _heard(frames.textOf(frames.msgOf(frame), 'text') ?? '', tell: tell);
     } else {
       tell();
     }
   }
 
   void _fromEsp32(Conn c, String topic, Map<String, dynamic> frame) {
-    if (topic == '/joints' || topic == '/base' || topic == '/sensors') {
+    if (topic == '/joint_info' || topic == '/mobile_robot_info' || topic == '/sensor_info') {
       _ownRobot(c, topic, frame);
       return;
     }
@@ -619,14 +617,14 @@ class Hub {
       llm.tools.obstacles.onScan(c, msg);
     }
     if (topic == '/range') llm.tools.obstacles.onRange(c, msg);
-    if (topic == '/wheel_vel') c.parts.onWheelVel(msg);
+    if (topic == '/wheel_vels') c.parts.onWheelVel(msg);
     if (topic == '/odom') {
       final pose = frames.poseOf(msg);
       if (pose == null) return;
       c.own.add('/odom');
       _ownPose = pose;
       llm.tools.motion.onOdom(pose);
-    } else if (topic == '/wheel_vel' && !_says('/odom') && (_baseFrom == null || identical(_baseFrom, c))) {
+    } else if (topic == '/wheel_vels' && !_says('/odom') && (_driver == null || identical(_driver, c))) {
       final r = odom.integrate(n(msg['left']), n(msg['right']), n(msg['dt']));
       if (r != null) {
         llm.tools.motion.onOdom((r.x, r.y, r.theta));
@@ -644,9 +642,9 @@ class Hub {
       final cfg = frames.dataJson(frame);
       if (cfg.isEmpty) return;
       c.parts.onConfig(cfg);
-      if (!c.own.contains('/joints')) c.joints = JointList.fromEsp32(cfg);
-      if (!c.own.contains('/base')) c.base = Base.fromEsp32(cfg);
-      if (!c.own.contains('/sensors')) c.sensors = Mount.fromEsp32(cfg);
+      if (!c.own.contains('/joint_info')) c.joints = JointList.fromEsp32(cfg);
+      if (!c.own.contains('/mobile_robot_info')) c.mobile = MobileRobot.fromEsp32(cfg);
+      if (!c.own.contains('/sensor_info')) c.sensors = Mount.fromEsp32(cfg);
       _robotChanged();
     }
   }
@@ -654,24 +652,24 @@ class Hub {
   /// Whether a device says [topic] itself.
   bool _says(String topic) => _byRole['esp32']!.any((d) => d.own.contains(topic));
 
-  /// A device that knows its joints or its base itself: taken as it is.
+  /// A device that knows its joints or how it drives itself: taken as it is.
   void _ownRobot(Conn c, String topic, Map<String, dynamic> frame) {
-    final raw = frames.dataJson(frame);
-    final joints = topic == '/joints' ? JointList.parse(raw) : null;
-    final base = topic == '/base' ? Base.parse(raw) : null;
-    final sensors = topic == '/sensors' ? Mount.parse(raw) : null;
-    if (joints == null && base == null && sensors == null) {
+    final raw = frames.msgOf(frame);
+    final joints = topic == '/joint_info' ? JointList.parse(raw) : null;
+    final mobile = topic == '/mobile_robot_info' ? MobileRobot.parse(raw) : null;
+    final sensors = topic == '/sensor_info' ? Mount.parse(raw) : null;
+    if (joints == null && mobile == null && sensors == null) {
       log('$topic from ${c.remote}: not in the form of $topic; ignored');
       return;
     }
     c.own.add(topic);
     if (joints != null) c.joints = joints;
-    if (base != null) c.base = base;
+    if (mobile != null) c.mobile = mobile;
     if (sensors != null) c.sensors = sensors;
     _robotChanged();
   }
 
-  /// A device told its joints or base, or left: puts together what the robot is.
+  /// A device told its joints or how it drives, or left: puts together what the robot is.
   void _robotChanged() {
     final devices = _byRole['esp32']!;
     final motion = llm.tools.motion;
@@ -680,23 +678,23 @@ class Hub {
           ...devices.where((d) => d.own.contains(topic)),
           ...devices.where((d) => !d.own.contains(topic)),
         ];
-    final lists = [for (final d in first('/joints')) if (d.joints != null) d.joints!];
-    final bases = [for (final d in first('/base')) if (d.base != null) d];
-    final base = bases.where((d) => d.own.contains('/base') || d.base!.on).firstOrNull ?? bases.firstOrNull;
-    if (!identical(base, _baseFrom) && _baseFrom != null && motion.driving) {
+    final lists = [for (final d in first('/joint_info')) if (d.joints != null) d.joints!];
+    final mobiles = [for (final d in first('/mobile_robot_info')) if (d.mobile != null) d];
+    final driver = mobiles.where((d) => d.own.contains('/mobile_robot_info') || d.mobile!.enabled).firstOrNull ?? mobiles.firstOrNull;
+    if (!identical(driver, _driver) && _driver != null && motion.driving) {
       motion.abort(ToolReason.esp32NotConnected); // the one that was driving
     }
-    _baseFrom = base;
+    _driver = driver;
     final joints = lists.isEmpty ? null : JointList.merge(lists);
     motion
-      ..onJoints(joints ?? const JointList([], on: false))
-      ..onBase(base?.base);
-    odom.base = base?.base ?? odom.base;
-    _announce('/joints', joints?.toJson());
-    _announce('/base', base?.base!.toJson());
+      ..onJoints(joints ?? const JointList([], enabled: false))
+      ..onMobileRobot(driver?.mobile);
+    odom.robot = driver?.mobile ?? odom.robot;
+    _announce('/joint_info', joints?.toJson());
+    _announce('/mobile_robot_info', driver?.mobile!.toJson());
     llm.tools.obstacles.onMounts({for (final d in devices) d: d.sensors});
     final sensors = [for (final d in devices) for (final s in d.sensors) s.toJson()];
-    _announce('/sensors', sensors.isEmpty && !_robot.containsKey('/sensors') ? null : {'sensors': sensors});
+    _announce('/sensor_info', sensors.isEmpty && !_robot.containsKey('/sensor_info') ? null : {'sensors': sensors});
   }
 
   /// To everyone who reads [topic], when it changed; null: not known any more.
@@ -705,7 +703,7 @@ class Hub {
       _robot.remove(topic);
       return;
     }
-    final text = frames.pub(topic, {'data': jsonEncode(data)});
+    final text = frames.pub(topic, data);
     if (_robot[topic] == text) return;
     _robot[topic] = text;
     for (final role in ['web', 'app', 'ext']) {
@@ -721,20 +719,20 @@ class Hub {
   }
 
   void _fromExt(Conn c, String topic, Map<String, dynamic> frame) {
-    if (topic == '/tools') {
+    if (topic == '/tools/list') {
       llm.tools.register(c, frame, c.send);
       return;
     }
-    if (topic == '/tool/result') {
+    if (topic == '/tools/result') {
       llm.tools.onToolResult(c, frame);
       return;
     }
-    if (topic == '/llm/input') {
-      final text = _data(frame);
-      if (text != null) unawaited(llm.inbox.take(_programOf(c), text));
+    if (topic == '/llm/prompt') {
+      final input = LlmInput.parse(frames.msgOf(frame));
+      if (input != null) unawaited(llm.inbox.take(_programOf(c), input));
       return;
     }
-    if (topic == '/speech/recognized') {
+    if (topic == '/speech_to_text') {
       _extRecognized(frame);
       return;
     }
@@ -750,15 +748,9 @@ class Hub {
     }
   }
 
-  static String? _data(Map<String, dynamic> frame) {
-    final msg = frame['msg'];
-    final d = msg is Map ? msg['data'] : null;
-    return d is String ? d : null;
-  }
-
   // ── speech recognition (speech_input.dart) ──────────────────────────────
   /// What was said has become text. It goes two ways: to whoever shows or uses
-  /// it, as `/speech/recognized` ([tell]), and to the conversation host, which
+  /// it, as `/speech_to_text` ([tell]), and to the conversation host, which
   /// answers while the LLM is on.
   void _heard(String text, {required void Function() tell, String? id}) {
     tell();
@@ -767,28 +759,28 @@ class Hub {
 
   /// A recording from the phone, to the transcription API.
   Future<void> _transcribe(Map<String, dynamic> frame) async {
-    final wav = _data(frame);
+    final wav = frames.textOf(frames.msgOf(frame), 'data');
     if (wav == null) return;
     final text = await speech.transcribe(wav);
     if (text == null) return;
     _heard(text, tell: () {
-      final out = frames.pub('/speech/recognized', {'data': text});
+      final out = frames.pub('/speech_to_text', {'text': text});
       _sendRole('web', out);
-      _alsoExt('/speech/recognized', out);
+      _alsoExt('/speech_to_text', out);
     });
   }
 
-  /// An extension's `/speech/recognized`: with the id of a recording it was
+  /// An extension's `/speech_to_text`: with the id of a recording it was
   /// asked to recognise, the text also goes to the conversation host; without
   /// one it only tells what was heard.
   void _extRecognized(Map<String, dynamic> frame) {
-    final msg = frame['msg'];
-    final id = msg is Map ? msg['id'] : null;
-    final text = (_data(frame) ?? '').trim();
+    final msg = frames.msgOf(frame);
+    final id = frames.textOf(msg, 'id');
+    final text = (frames.textOf(msg, 'text') ?? '').trim();
     void tell() => _sendRole('web', jsonEncode(frame));
-    final asked = id is String && id.isNotEmpty && speech.takeAnswer(id);
-    final error = msg is Map ? msg['error'] : null;
-    if (asked && error is String && error.isNotEmpty) {
+    final asked = id != null && speech.takeAnswer(id);
+    final error = frames.textOf(msg, 'error');
+    if (asked && error != null) {
       speech.failed('the extension could not recognise it: $error');
     } else if (text.isNotEmpty) {
       asked ? _heard(text, tell: tell, id: id) : tell();
@@ -804,13 +796,13 @@ class Hub {
     }
   }
 
-  /// The conversation host answered: `/llm/reply` to the browsers and
+  /// The conversation host answered: `/llm/response` to the browsers and
   /// extensions. The id an extension asked with goes back to that one only:
   /// another program may be using the same.
   void _reply(AgentReply r) {
-    String out(bool withId) => frames.pub('/llm/reply', {'data': jsonEncode(r.toJson(withId: withId))});
+    String out(bool withId) => frames.pub('/llm/response', r.toJson(withId: withId));
     _sendRole('web', out(r.asker == null));
-    if (extWithheld.contains('/llm/reply')) return;
+    if (extWithheld.contains('/llm/response')) return;
     for (final c in _byRole['ext']!.toList()) {
       c.send(out(r.asker == null || r.asker == _programOf(c)));
     }
@@ -818,7 +810,7 @@ class Hub {
 
   /// An answer given before, once more, to the program that asked.
   void _replyAgain(AgentReply r) {
-    final out = frames.pub('/llm/reply', {'data': jsonEncode(r.toJson())});
+    final out = frames.pub('/llm/response', r.toJson());
     for (final c in _byRole['ext']!.toList()) {
       if (r.asker == _programOf(c)) c.send(out);
     }
@@ -846,7 +838,7 @@ class Hub {
           'parts': partsInWords(
             [for (final d in _byRole['esp32']!) d.parts],
             scanning: llm.tools.senses.scanning,
-            wheelSensors: _says('/odom') || _baseFrom == null ? null : _baseFrom!.base?.measured,
+            wheelSensors: _says('/odom') || _driver == null ? null : _driver!.mobile?.measured,
             servosSilent: motion.servoAngles.isNotEmpty && !motion.readsPositions,
             status: status,
           ),

@@ -1,12 +1,12 @@
-/// The list of the robot's joints (`/joints`): what can be moved, and how far.
+/// The list of the robot's joints (`/joint_info`): what can be moved, and how far.
 ///
 /// Whatever moves joints (the LLM's tools, smabo-web, smabo-ros, the phone's
 /// tracking) reads this, not the settings of the device that drives them, so
-/// that device can change. Units are those of `/servo/command` and
+/// that device can change. Units are those of `/joint_trajectory` and
 /// `/joint_states`: rad (a prismatic joint: m), speeds per second.
 ///
 /// The hub makes the list from the ESP32's `/config`; a device that sends its
-/// own list (`/esp32/joints`) is taken at its word.
+/// own list (`/esp32/joint_info`) is taken at its word.
 library;
 
 import 'dart:math' as math;
@@ -56,8 +56,8 @@ class Joint {
         'type': revolute ? 'revolute' : 'prismatic',
         'min': min,
         'max': max,
-        if (home != null) 'home': home,
-        if (last != null) 'last': last,
+        if (home != null) ...{'has_home': true, 'home': home},
+        if (last != null) ...{'has_last': true, 'last': last},
         if (maxSpeed != null) 'max_speed': maxSpeed,
         'enabled': enabled,
         'reads_position': readsPosition,
@@ -74,9 +74,9 @@ class Joint {
       revolute: raw['type'] != 'prismatic',
       min: min,
       max: max,
-      home: n('home'),
-      last: n('last'),
-      maxSpeed: n('max_speed'),
+      home: raw['has_home'] == true ? n('home') : null,
+      last: raw['has_last'] == true ? n('last') : null,
+      maxSpeed: switch (n('max_speed')) { final v? when v > 0 => v, _ => null },
       enabled: raw['enabled'] != false,
       readsPosition: raw['reads_position'] == true,
     );
@@ -84,17 +84,17 @@ class Joint {
 }
 
 class JointList {
-  const JointList(this.joints, {this.on = true, this.arms = const []});
+  const JointList(this.joints, {this.enabled = true, this.arms = const []});
   final List<Joint> joints;
 
   /// How the joints are put together into arms, when the device tells it.
   final List<ArmShape> arms;
 
   /// The joints take commands now (the ESP32: its servo function is on).
-  final bool on;
+  final bool enabled;
 
   Map<String, dynamic> toJson() => {
-        'on': on,
+        'enabled': enabled,
         'joints': [for (final j in joints) j.toJson()],
         if (arms.isNotEmpty) 'arms': [for (final a in arms) a.toJson()],
       };
@@ -105,7 +105,7 @@ class JointList {
     if (js is! List) return null;
     final arms = raw['arms'];
     return JointList(js.map(Joint.parse).whereType<Joint>().toList(),
-        on: raw['on'] != false,
+        enabled: raw['enabled'] != false,
         arms: arms is List ? arms.map(ArmShape.parse).whereType<ArmShape>().toList() : const []);
   }
 
@@ -113,16 +113,16 @@ class JointList {
   /// it, and a device whose joints are off is left out when another's are on.
   static JointList merge(List<JointList> lists) {
     if (lists.length == 1) return lists.single;
-    final on = lists.any((l) => l.on);
+    final on = lists.any((l) => l.enabled);
     final out = <String, Joint>{};
     final arms = <String, ArmShape>{};
-    for (final l in lists.where((l) => l.on == on)) {
+    for (final l in lists.where((l) => l.enabled == on)) {
       final mine = {for (final j in l.joints) if (out.putIfAbsent(j.name, () => j) == j) j.name};
       for (final a in l.arms) {
         if (a.joints.every(mine.contains)) arms.putIfAbsent(a.name, () => a);
       }
     }
-    return JointList(out.values.toList(), on: on, arms: arms.values.toList());
+    return JointList(out.values.toList(), enabled: on, arms: arms.values.toList());
   }
 
   /// From the ESP32's settings: RC servos do not report where they are; for
@@ -138,7 +138,7 @@ class JointList {
     // It does not tell the shape of its arm. With these joints, and no more, it is smabo's.
     final arm = [for (final j in list) if (j.name.startsWith('arm_joint_')) j.name]..sort();
     return JointList(list,
-        on: modes is Map && modes['servos'] == true,
+        enabled: modes is Map && modes['servos'] == true,
         arms: [if (arm.join() == [...ArmShape.smabo.joints, ArmShape.smabo.gripper!.joint].join()) ArmShape.smabo]);
   }
 

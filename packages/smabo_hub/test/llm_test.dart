@@ -8,16 +8,17 @@ import 'package:test/test.dart';
 import 'helpers.dart';
 
 Map<String, dynamic> data(Map<String, dynamic> frame) =>
-    (jsonDecode((frame['msg'] as Map)['data'] as String) as Map).cast<String, dynamic>();
+    (frame['msg'] as Map).cast<String, dynamic>();
 
 Map<String, dynamic> tool(String name, {Map<String, dynamic>? meta, Map<String, dynamic>? props}) => {
       'name': name,
       'description': 'test tool $name',
-      'inputSchema': {'type': 'object', 'properties': props ?? {}},
-      if (meta != null) '_meta': meta,
+      'input_schema': jsonEncode({'type': 'object', 'properties': props ?? {}}),
+      if (meta?['smabo/moves'] case final bool moves) 'moves': moves,
+      if (meta?['smabo/timeout_s'] case final num s) 'timeout_s': s,
     };
 
-Map<String, dynamic> toolsFrame(List<Object> defs) => pub('/ext/tools', {'data': jsonEncode(defs)});
+Map<String, dynamic> toolsFrame(List<Object> defs) => pub('/ext/tools/list', {'tools': defs});
 
 /// The first frame on [topic] (waits up to 2 s).
 Future<Map<String, dynamic>> waitFor(TestWs c, String topic) async {
@@ -84,8 +85,8 @@ Map<String, dynamic> openAiCall(String name, Map<String, dynamic> args, {String 
 /// The app side of a command: answer [topic]'s goal with accepted then [status].
 Future<Map<String, dynamic>> answerGoal(TestWs app, String topic, String resultTopic, {String status = 'succeeded'}) async {
   final goal = data(await waitFor(app, topic));
-  app.send(pub('/app$resultTopic', {'data': jsonEncode({'id': goal['id'], 'status': 'accepted'})}));
-  app.send(pub('/app$resultTopic', {'data': jsonEncode({'id': goal['id'], 'status': status})}));
+  app.send(pub('/app$resultTopic', {'id': goal['id'], 'status': 'accepted'}));
+  app.send(pub('/app$resultTopic', {'id': goal['id'], 'status': status}));
   return goal;
 }
 
@@ -162,10 +163,8 @@ void main() {
       final a = await app(hub);
       await a.drain();
       final call = hub.llm.tools.call('set_expression', {'name': 'nope'}, caller: 'test');
-      final goal = data(await waitFor(a, '/expression'));
-      a.send(pub('/app/expression/result', {
-        'data': jsonEncode({'id': goal['id'], 'status': 'rejected', 'reason': 'unknown_name'})
-      }));
+      final goal = data(await waitFor(a, '/robot_face/expression'));
+      a.send(pub('/app/robot_face/expression/result', {'id': goal['id'], 'status': 'rejected', 'reason': 'unknown_name'}));
       final r = await call;
       expect(r.status, 'rejected');
       expect(r.text, 'rejected: unknown_name');
@@ -188,7 +187,7 @@ void main() {
         tool('go_to', meta: {'smabo/moves': true}),
         tool('spin'), // says nothing: taken as moving
         tool('say', meta: {'smabo/moves': false}),
-        {'name': 'bad name!', 'description': 'x', 'inputSchema': {'type': 'object'}},
+        {'name': 'bad name!', 'description': 'x'},
       ]));
       final status = data(await waitFor(e, '/tools/status'));
       expect(status['accepted'], ['greet', 'go_to', 'spin']);
@@ -201,12 +200,10 @@ void main() {
       expect((await hub.llm.tools.call('spin', {}, caller: 'test')).reason, ToolReason.movesNotAllowed);
 
       final call = hub.llm.tools.call('greet', {'who': 'Aoi'}, caller: 'test');
-      final c = data(await waitFor(e, '/tool/call'));
+      final c = data(await waitFor(e, '/tools/call'));
       expect(c['name'], 'greet');
-      expect(c['args'], {'who': 'Aoi'});
-      e.send(pub('/ext/tool/result', {
-        'data': jsonEncode({'id': c['id'], 'status': 'succeeded', 'content': 'said hello to Aoi'})
-      }));
+      expect(jsonDecode(c['args'] as String), {'who': 'Aoi'});
+      e.send(pub('/ext/tools/result', {'id': c['id'], 'status': 'succeeded', 'content': 'said hello to Aoi'}));
       final r = await call;
       expect(r.ok, isTrue);
       expect(r.text, 'said hello to Aoi');
@@ -221,16 +218,16 @@ void main() {
       e2.send(toolsFrame([tool('greet', meta: {'smabo/moves': false})]));
       expect((data(await waitFor(e2, '/tools/status'))['rejected'] as List).first['reason'], 'duplicate');
       final call = hub.llm.tools.call('greet', {}, caller: 'test');
-      final c = data(await waitFor(e1, '/tool/call'));
-      e2.send(pub('/ext/tool/result', {'data': jsonEncode({'id': c['id'], 'status': 'aborted'})}));
+      final c = data(await waitFor(e1, '/tools/call'));
+      e2.send(pub('/ext/tools/result', {'id': c['id'], 'status': 'aborted'}));
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      e1.send(pub('/ext/tool/result', {'data': jsonEncode({'id': c['id'], 'status': 'succeeded'})}));
+      e1.send(pub('/ext/tools/result', {'id': c['id'], 'status': 'succeeded'}));
       expect((await call).ok, isTrue);
       await e1.close();
       await e2.close();
     });
 
-    test('a new /tools replaces the extension\'s list', () async {
+    test('a new /tools/list replaces the extension\'s list', () async {
       final e = await ext(hub);
       e.send(toolsFrame([tool('a', meta: {'smabo/moves': false})]));
       await waitFor(e, '/tools/status');
@@ -240,18 +237,17 @@ void main() {
       await e.close();
     });
 
-    test('an id on /tools comes back in /tools/status', () async {
+    test('an id on /tools/list comes back in /tools/status', () async {
       final e = await ext(hub);
-      Future<Map<String, dynamic>> send(Object? d) async {
-        e.send(pub('/ext/tools', {'data': jsonEncode(d)}));
+      Future<Map<String, dynamic>> send(Object d) async {
+        e.send(pub('/ext/tools/list', d));
         return data(await waitFor(e, '/tools/status'));
       }
 
       final greet = tool('greet', meta: {'smabo/moves': false});
       expect(await send({'id': 'a-1', 'tools': [greet]}), {'id': 'a-1', 'accepted': ['greet'], 'rejected': <Object>[]});
-      expect(await send([greet]), {'accepted': ['greet'], 'rejected': <Object>[]}); // the list alone, as before
       expect((await send({'tools': <Object>[]})).keys, ['accepted', 'rejected']);
-      await send([greet]);
+      expect(await send({'tools': [greet]}), {'accepted': ['greet'], 'rejected': <Object>[]});
       final bad = await send({'id': 'a-2', 'tools': 'greet'}); // not a list: nothing changes
       expect((bad['id'], (bad['rejected'] as List).length), ('a-2', 1));
       expect([for (final t in await hub.llm.tools.list()) t.name], contains('greet'));
@@ -265,7 +261,7 @@ void main() {
       e.send(toolsFrame([tool('wait', meta: {'smabo/moves': false})]));
       await waitFor(e, '/tools/status');
       final call = hub.llm.tools.call('wait', {}, caller: 'test');
-      await waitFor(e, '/tool/call');
+      await waitFor(e, '/tools/call');
       await e.close();
       final r = await call;
       expect(r.status, 'aborted');
@@ -401,7 +397,7 @@ void main() {
           isNull);
     }
 
-    void hear(String text) => a.send(pub('/app/speech/recognized', {'data': text}));
+    void hear(String text) => a.send(pub('/app/speech_to_text', {'text': text}));
 
     test('what the phone heard is answered aloud; the LLM does not see say', () async {
       await use([
@@ -409,7 +405,7 @@ void main() {
         openAiText('こんにちは！'),
       ]);
       hear('こんにちは');
-      await answerGoal(a, '/expression', '/expression/result');
+      await answerGoal(a, '/robot_face/expression', '/robot_face/expression/result');
       final say = await answerGoal(a, '/speech/say', '/speech/say/result');
       expect(say['text'], 'こんにちは！');
       final offered = [for (final t in llm.requests.first.$2['tools'] as List) t['function']['name']];
@@ -431,14 +427,14 @@ void main() {
       await use([openAiText('はい')]);
       final e = await ext(hub);
       await e.drain();
-      e.send(pub('/ext/speech/recognized', {'data': 'ねえ'})); // the phone is the source: not answered
+      e.send(pub('/ext/speech_to_text', {'text': 'ねえ'})); // the phone is the source: not answered
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(llm.requests, isEmpty);
       hub.speech.config.patch({'source': 'extension'});
       hear('こっちは聞かない');
       a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
       final id = (await waitFor(e, '/speech/audio'))['msg']['id'];
-      e.send(pub('/ext/speech/recognized', {'data': 'ねえ', 'id': id}));
+      e.send(pub('/ext/speech_to_text', {'text': 'ねえ', 'id': id}));
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'はい');
       expect(llm.requests.length, 1);
       expect((llm.requests.first.$2['messages'] as List).last['content'], 'ねえ');
@@ -455,23 +451,23 @@ void main() {
         return (await waitFor(e, '/speech/audio'))['msg']['id'] as String;
       }
 
-      void answer(Map<String, Object?> msg) => e.send(pub('/ext/speech/recognized', msg));
+      void answer(Map<String, Object?> msg) => e.send(pub('/ext/speech_to_text', msg));
 
-      answer({'data': '録音の前'});
+      answer({'text': '録音の前'});
       final first = await record();
       final second = await record();
       expect(first, isNot(second));
-      answer({'data': 'id なし'});
-      answer({'data': '知らない id', 'id': 'stt-0'});
-      answer({'data': 'ふたつめ', 'id': second}); // not mixed up with the first
+      answer({'text': 'id なし'});
+      answer({'text': '知らない id', 'id': 'stt-0'});
+      answer({'text': 'ふたつめ', 'id': second}); // not mixed up with the first
       for (var i = 0; i < 5; i++) {
-        answer({'data': 'もう一度$i', 'id': second});
+        answer({'text': 'もう一度$i', 'id': second});
       }
       await answerGoal(a, '/speech/say', '/speech/say/result');
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(llm.requests.length, 1);
       expect((llm.requests.first.$2['messages'] as List).last['content'], 'ふたつめ');
-      answer({'data': '', 'id': first, 'error': 'no model'});
+      answer({'text': '', 'id': first, 'error': 'no model'});
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], hub.llm.config.failureLine);
       expect(llm.requests.length, 1);
       await e.close();
@@ -484,8 +480,8 @@ void main() {
       await e.drain();
       a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
       expect((await waitFor(e, '/speech/audio'))['msg'], {'data': 'AAAA'});
-      e.send(pub('/ext/speech/recognized', {'id': '', 'data': 'ねえ', 'error': ''}));
-      expect((await waitFor(w, '/speech/recognized'))['msg']['data'], 'ねえ');
+      e.send(pub('/ext/speech_to_text', {'id': '', 'text': 'ねえ', 'error': ''}));
+      expect((await waitFor(w, '/speech_to_text'))['msg']['text'], 'ねえ');
       expect(llm.requests, isEmpty);
       await e.close();
       await w.close();
@@ -501,48 +497,48 @@ void main() {
       s.close();
     });
 
-    test('text from an extension (/llm/input) is answered; /llm/reply goes to web and ext', () async {
+    test('text from an extension (/llm/prompt) is answered; /llm/response goes to web and ext', () async {
       await use([openAiText('こんばんは')]);
       final w = await web(hub);
       final e = await ext(hub);
       await w.drain();
       await e.drain();
-      e.send(pub('/ext/llm/input', {'data': 'こんばんは'}));
+      e.send(pub('/ext/llm/prompt', {'text': 'こんばんは'}));
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'こんばんは');
       for (final c in [w, e]) {
-        expect(data(await waitFor(c, '/llm/reply')),
-            {'input': 'こんばんは', 'via': 'text', 'text': 'こんばんは', 'ok': true});
+        expect(data(await waitFor(c, '/llm/response')),
+            {'prompt': 'こんばんは', 'via': 'text', 'text': 'こんばんは', 'ok': true});
       }
       await w.close();
       await e.close();
     });
 
-    test('an id on /llm/input comes back, and the same one is answered once', () async {
+    test('an id on /llm/prompt comes back, and the same one is answered once', () async {
       await use([openAiText('A'), openAiText('B'), openAiText('C')]);
       final w = await web(hub), e = await ext(hub), other = await ext(hub);
       for (final c in [w, e, other]) {
         await c.drain();
       }
       void ask(TestWs c, String id, String text) =>
-          c.send(pub('/ext/llm/input', {'data': jsonEncode({'id': id, 'text': text})}));
+          c.send(pub('/ext/llm/prompt', {'id': id, 'text': text}));
       ask(e, 'a1', '前に進んで');
       ask(e, 'a1', '前に進んで'); // again while it is being answered
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'A');
-      final full = {'id': 'a1', 'input': '前に進んで', 'via': 'text', 'text': 'A', 'ok': true};
-      expect(data(await waitFor(e, '/llm/reply')), full);
+      final full = {'id': 'a1', 'prompt': '前に進んで', 'via': 'text', 'text': 'A', 'ok': true};
+      expect(data(await waitFor(e, '/llm/response')), full);
       for (final c in [w, other]) {
-        expect(data(await waitFor(c, '/llm/reply')), {...full}..remove('id')); // only the one that asked gets it
+        expect(data(await waitFor(c, '/llm/response')), {...full}..remove('id')); // only the one that asked gets it
       }
       ask(e, 'a1', '前に進んで'); // again afterwards: the same answer, to it only
-      expect(data(await waitFor(e, '/llm/reply')), full);
+      expect(data(await waitFor(e, '/llm/response')), full);
       expect(llm.requests.length, 1);
       ask(other, 'a1', 'ほかの人'); // another program may use the same id
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'B');
-      expect(data(await waitFor(other, '/llm/reply'))['id'], 'a1');
+      expect(data(await waitFor(other, '/llm/response'))['id'], 'a1');
       ask(e, 'a2', '前に進んで'); // the same words with a new id
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], 'C');
       expect(llm.requests.length, 3);
-      expect([for (var i = 0; i < 2; i++) data(await waitFor(w, '/llm/reply'))['text']], ['B', 'C']); // A only once
+      expect([for (var i = 0; i < 2; i++) data(await waitFor(w, '/llm/response'))['text']], ['B', 'C']); // A only once
       for (final c in [w, e, other]) {
         await c.close();
       }
@@ -553,7 +549,7 @@ void main() {
       var now = DateTime(2026);
       final sent = <AgentReply>[];
       final inbox = LlmInbox(hub.llm.agent, log: (_) {}, resend: sent.add, now: () => now);
-      final ask = jsonEncode({'id': 'x', 'text': 'やあ'});
+      final ask = LlmInput('やあ', 'x');
       await inbox.take('p', ask);
       hub.llm.config.patch({'enabled': true});
       final done = inbox.take('p', ask);
@@ -566,7 +562,7 @@ void main() {
       await answerGoal(a, '/speech/say', '/speech/say/result');
       await again;
       expect(llm.requests.length, 2);
-      expect(LlmInput.parse('{"id": 1}').text, '{"id": 1}'); // not in the form: the text itself
+      expect(LlmInput.parse(const {'id': 'x'}), isNull); // no text
     });
 
     test('speech is recognised with the LLM off, and only told', () async {
@@ -575,8 +571,8 @@ void main() {
       final w = await web(hub), e = await ext(hub);
       a.send(pub('/app/speech/audio', {'data': 'AAAA'}));
       final id = (await waitFor(e, '/speech/audio'))['msg']['id'];
-      e.send(pub('/ext/speech/recognized', {'data': 'ねえ', 'id': id}));
-      expect((await waitFor(w, '/speech/recognized'))['msg']['data'], 'ねえ');
+      e.send(pub('/ext/speech_to_text', {'text': 'ねえ', 'id': id}));
+      expect((await waitFor(w, '/speech_to_text'))['msg']['text'], 'ねえ');
       hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:9/v1'});
       a.send(pub('/app/speech/audio', {'data': base64Encode([1, 2, 3])}));
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -591,7 +587,7 @@ void main() {
       await use([openAiText('静かに答えます')]);
       final (s, r) = await http('POST', hub.port, '/llm/chat', body: {'text': 'しずかに', 'speak': false});
       expect(s, 200);
-      expect(r, {'input': 'しずかに', 'via': 'text', 'text': '静かに答えます', 'ok': true});
+      expect(r, {'prompt': 'しずかに', 'via': 'text', 'text': '静かに答えます', 'ok': true});
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(a.inbox.where((f) => f['topic'] == '/speech/say'), isEmpty);
       expect((await http('POST', hub.port, '/llm/chat', body: {'text': ''})).$1, 400);
@@ -617,8 +613,8 @@ void main() {
       hear('電話の認識は使わない');
       a.send(pub('/app/speech/audio', {'data': base64Encode(utf8.encode('RIFF-fake-wav'))}));
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], '聞こえたよ');
-      expect((await waitFor(w, '/speech/recognized'))['msg'], {'data': '電話の認識は使わない'}); // shown, not answered
-      expect((await waitFor(w, '/speech/recognized'))['msg'], {'data': 'こんにちは'});
+      expect((await waitFor(w, '/speech_to_text'))['msg'], {'text': '電話の認識は使わない'}); // shown, not answered
+      expect((await waitFor(w, '/speech_to_text'))['msg'], {'text': 'こんにちは'});
       expect(llm.requests.length, 1);
       expect((llm.requests.first.$2['messages'] as List).last['content'], 'こんにちは');
       final (path, auth, body) = asked.single;

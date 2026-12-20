@@ -66,7 +66,7 @@ class HubService {
     _hub?.extWithheld = topics;
   }
 
-  /// Whether the hub works out `/odom` from the ESP32's `/wheel_vel`.
+  /// Whether the hub works out `/odom` from the ESP32's `/wheel_vels`.
   bool _odom = true;
   set odomEnabled(bool on) {
     _odom = on;

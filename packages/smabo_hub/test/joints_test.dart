@@ -26,20 +26,22 @@ final own = {
 /// The lists of joints among [frames].
 List<Map> lists(List<Map<String, dynamic>> frames) => [
       for (final f in frames)
-        if (f['topic'] == '/joints') jsonDecode((f['msg'] as Map)['data'] as String) as Map
+        if (f['topic'] == '/joint_info') f['msg'] as Map
     ];
 
 void main() {
   test('from the ESP32\'s settings: rad, and only what moving a joint needs', () {
     final j = JointList.fromEsp32(esp32Config()).toJson();
-    expect(j['on'], true);
+    expect(j['enabled'], true);
     final [neck, spare] = (j['joints'] as List).cast<Map>();
     expect(neck, {
       'name': 'neck',
       'type': 'revolute',
       'min': closeTo(-0.785398, 1e-6),
       'max': closeTo(0.785398, 1e-6),
+      'has_home': true,
       'home': closeTo(0.174533, 1e-6),
+      'has_last': true,
       'last': closeTo(0.087266, 1e-6),
       'max_speed': closeTo(2.094395, 1e-6),
       'enabled': true,
@@ -53,7 +55,7 @@ void main() {
       'enabled': false,
       'reads_position': false,
     });
-    expect(JointList.fromEsp32(esp32Config(servos: false)).on, false);
+    expect(JointList.fromEsp32(esp32Config(servos: false)).enabled, false);
     expect(JointList.fromEsp32(const {}).joints, isEmpty);
   });
 
@@ -116,7 +118,7 @@ void main() {
     test('a device\'s own list and the ESP32\'s settings make one list', () async {
       final w = await web(hub), arm = await esp32(hub), e = await esp32(hub);
       await w.drain();
-      arm.send(pub('/esp32/joints', {'data': jsonEncode(own)}));
+      arm.send(pub('/esp32/joint_info', own));
       expect((lists(await w.drain()).single['joints'] as List).first['name'], 'j1');
       e.send(pub('/esp32/config', {'data': jsonEncode(esp32Config())}));
       expect((lists(await w.drain()).single['joints'] as List).map((j) => j['name']), containsAll(['j1', 'neck']));
@@ -126,7 +128,7 @@ void main() {
     test('a joint that says where it is: the tool tells where it got to', () async {
       hub.llm.tools.permissions.allowMotion = true;
       final arm = await esp32(hub);
-      arm.send(pub('/esp32/joints', {'data': jsonEncode(own)}));
+      arm.send(pub('/esp32/joint_info', own));
       arm.send(pub('/esp32/joint_states', {'name': ['j1'], 'position': [0.0]}));
       await arm.drain();
       Future<ToolResult> move() => hub.llm.tools.call('move_servo', {'joint': 'j1', 'angle_deg': 6}, caller: 'test');

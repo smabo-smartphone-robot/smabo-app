@@ -7,8 +7,8 @@
 /// is about to drive over? So a new sensor only has to send `/range`; a bumper
 /// (or one that tells a missing floor) sends 0 when it is touched.
 ///
-/// Where each sensor sits comes from `/sensors`: made from the ESP32's
-/// `/config`, or told by the device itself (`/esp32/sensors`). Frame: the
+/// Where each sensor sits comes from `/sensor_info`: made from the ESP32's
+/// `/config`, or told by the device itself (`/esp32/sensor_info`). Frame: the
 /// robot's `base_link`; x forward, y left, in m; angles in rad, left positive.
 library;
 
@@ -24,7 +24,7 @@ class Mount {
 
   Map<String, dynamic> toJson() => {'name': name, 'x': x, 'y': y, 'yaw': yaw};
 
-  /// A device's own list; null when it is not in the form of `/sensors`.
+  /// A device's own list; null when it is not in the form of `/sensor_info`.
   static List<Mount>? parse(Map raw) {
     final list = raw['sensors'];
     if (list is! List) return null;
@@ -62,11 +62,11 @@ class BodySize {
 
   Map<String, dynamic> toJson() => {'front': front, 'back': back, 'left': left, 'right': right};
 
-  /// Null unless all four are there.
+  /// Null unless all four are there and not all 0 (not told).
   static BodySize? parse(Object? raw) {
     if (raw is! Map) return null;
     final v = [for (final k in ['front', 'back', 'left', 'right']) _num(raw[k])];
-    if (v.any((n) => n == null || n < 0)) return null;
+    if (v.any((n) => n == null || n < 0) || v.every((n) => n == 0)) return null;
     return BodySize(front: v[0]!, back: v[1]!, left: v[2]!, right: v[3]!);
   }
 }

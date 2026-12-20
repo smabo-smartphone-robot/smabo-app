@@ -69,8 +69,8 @@
   <tr><th>エンドポイント</th><th>役割</th><th>送受信</th></tr>
   <tr><td><b>サーバー</b><br><span class="muted">ws://127.0.0.1:9090（アプリの中）。外からは smabo-app.local:9090</span></td>
       <td>顔・音声・センサ・画像処理・カメラのシグナリング・スマホの設定</td>
-      <td>送: <code>/imu/data</code>, <code>/gps/fix</code>, <code>/speech/recognized</code>, <code>/speech/audio</code>, <code>/vision/config</code>, <code>/vision/detections</code>, <code>/vision/markers</code>, <code>/cmd_vel</code>, <code>/servo/command</code>（画像処理の追従）, <code>/webrtc/web_offer</code>, <code>/webrtc/offer</code>, <code>/webrtc/app_ice</code>, <code>/phone/config</code>, <code>/phone/config_url</code>, <code>/hello</code><br>
-          受: <code>/look_at</code>, <code>/expression</code>, <code>/speech/say</code>, <code>/vision/config</code>, <code>/config</code>, <code>/joint_states</code>, <code>/webrtc/preview</code>, <code>/webrtc/web_answer</code>, <code>/webrtc/web_ice</code>, <code>/webrtc/answer</code>, <code>/server/info</code></td></tr>
+      <td>送: <code>/imu/data</code>, <code>/gps/fix</code>, <code>/speech_to_text</code>, <code>/speech/audio</code>, <code>/vision/config</code>, <code>/vision/detections</code>, <code>/vision/markers</code>, <code>/cmd_vel</code>, <code>/joint_trajectory</code>（画像処理の追従）, <code>/webrtc/preview/offer</code>, <code>/webrtc/offer</code>, <code>/webrtc/ice_candidate</code>, <code>/phone/config</code>, <code>/phone/config_url</code>, <code>/hello</code><br>
+          受: <code>/robot_face/look_at</code>, <code>/robot_face/expression</code>, <code>/speech/say</code>, <code>/vision/config</code>, <code>/config</code>, <code>/joint_states</code>, <code>/webrtc/preview</code>, <code>/webrtc/preview/answer</code>, <code>/webrtc/preview/ice_candidate</code>, <code>/webrtc/answer</code>, <code>/server/info</code></td></tr>
 </table>
 <ul>
   <li>送信トピックには送信元 prefix <code>/app</code> を付ける（サーバーが剥がして再配信）。</li>
@@ -84,16 +84,16 @@
 <h2 id="topics">3. メッセージ・マッピング</h2>
 <table>
   <tr><th>用途</th><th>topic</th><th>型（互換）</th><th>方向</th></tr>
-  <tr><td>視線追従</td><td>/look_at</td><td>geometry_msgs/PoseStamped</td><td>←server</td></tr>
-  <tr><td>表情切替</td><td>/expression</td><td>std_msgs/String（JSON {"id", "name"}。名前の大文字小文字は区別しない。結果は /expression/result）</td><td>←server</td></tr>
-  <tr><td>読み上げ要求</td><td>/speech/say</td><td>std_msgs/String（JSON {"id", "text"}。結果は /speech/say/result）</td><td>←server</td></tr>
-  <tr><td>認識した文字</td><td>/speech/recognized</td><td>smabo_interfaces/SpeechText</td><td>→server</td></tr>
+  <tr><td>視線追従</td><td>/robot_face/look_at</td><td>geometry_msgs/PoseStamped</td><td>←server</td></tr>
+  <tr><td>表情切替</td><td>/robot_face/expression</td><td>smabo_interfaces/ExpressionCommand（id・name。名前の大文字小文字は区別しない。結果は /robot_face/expression/result）</td><td>←server</td></tr>
+  <tr><td>読み上げ要求</td><td>/speech/say</td><td>smabo_interfaces/SayCommand（id・text。結果は /speech/say/result）</td><td>←server</td></tr>
+  <tr><td>認識した文字</td><td>/speech_to_text</td><td>smabo_interfaces/SpeechText</td><td>→server</td></tr>
   <tr><td>録音した発話（「音声データを外部に送る」とき）</td><td>/speech/audio</td><td>smabo_interfaces/SpeechAudio（base64 の WAV）</td><td>→server</td></tr>
   <tr><td>画像処理の結果</td><td>/vision/detections, /vision/markers</td><td>vision_msgs/Detection2DArray など</td><td>→server</td></tr>
   <tr><td>IMU</td><td>/imu/data</td><td>sensor_msgs/Imu</td><td>→server</td></tr>
   <tr><td>GPS</td><td>/gps/fix</td><td>sensor_msgs/NavSatFix</td><td>→server</td></tr>
-  <tr><td>カメラ（smabo-web へのシグナリング）</td><td>/webrtc/web_offer / /webrtc/preview, /webrtc/web_answer, /webrtc/web_ice</td><td>JSON（SDP・ICE）</td><td>→server / ←server</td></tr>
-  <tr><td>カメラ（外部のプログラムへのシグナリング）</td><td>/webrtc/offer, /webrtc/app_ice / /webrtc/answer</td><td>JSON（SDP・ICE）</td><td>→server / ←server</td></tr>
+  <tr><td>カメラ（smabo-web へのシグナリング）</td><td>/webrtc/preview/offer / /webrtc/preview, /webrtc/preview/answer, /webrtc/preview/ice_candidate</td><td>smabo_interfaces/CameraPreview・SessionDescription・IceCandidate</td><td>→server / ←server</td></tr>
+  <tr><td>カメラ（外部のプログラムへのシグナリング）</td><td>/webrtc/offer, /webrtc/ice_candidate / /webrtc/answer</td><td>smabo_interfaces/SessionDescription・IceCandidate</td><td>→server / ←server</td></tr>
 </table>
 <p class="muted">→server はアプリの中のサーバーに送り、サーバーが smabo-web と、つながっていれば外部のプログラムに配る（外部に送信するデータは設定で選ぶ）。</p>
 
@@ -108,7 +108,7 @@
 <h3>視線モード</h3>
 <ul>
   <li><b>ランダム</b>：一定間隔でランダムな注視点へなめらかに移動。</li>
-  <li><b>追従</b>：<code>/look_at</code> の Pose を画面注視方向へ射影して追従。</li>
+  <li><b>追従</b>：<code>/robot_face/look_at</code> の Pose を画面注視方向へ射影して追従。</li>
 </ul>
 <h3>ウェイク反応</h3>
 <ul>
@@ -130,11 +130,11 @@
   <li><b>ウェイク照合</b>：ja ロケールでは「smabo」がカタカナ化されるため、
       <span class="pill">smabo</span><span class="pill">sumabo</span><span class="pill">スマボ</span>
       <span class="pill">すまぼ</span><span class="pill">スマホ</span><span class="pill">すまほ</span> のいずれかを含めば検出。</li>
-  <li>検出後の発話を文字にして <code>/speech/recognized</code> へ送信（smabo-web に表示。外部のプログラムにも送れる）。</li>
+  <li>検出後の発話を文字にして <code>/speech_to_text</code> へ送信（smabo-web に表示。外部のプログラムにも送れる）。</li>
   <li>「音声データを外部に送る」を選んだときは、文字にする代わりに<b>発話を録音</b>（record、16 kHz・モノラル PCM）し、WAV を base64 で <code>/speech/audio</code> へ送る。無音（RMS 600 以下）が 1.5 秒続いたら終了（話し始めまでは 5 秒待つ）。録音と音声認識はマイクを同時に使えないため、どちらか一方。</li>
   <li><code>/speech/say</code> 受信で TTS 読み上げ（設定で ON/OFF）・吹き出し表示（設定で ON/OFF）。同じ文の繰り返しは無視できる。</li>
   <li>ON/OFF トグルあり。OFF 時は待受しない。</li>
-  <li>手動フォールバック：顔をシングルタップで即音声入力を開始。</li>
+  <li>手動：顔の画面の「話しかける」ボタンで即音声入力を開始。</li>
 </ul>
 
 <h2 id="sensors">6. センサ送信</h2>

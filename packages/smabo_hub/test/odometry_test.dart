@@ -3,7 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:smabo_hub/src/base.dart';
+import 'package:smabo_hub/src/mobile_robot.dart';
 import 'package:smabo_hub/src/odometry.dart';
 import 'package:test/test.dart';
 
@@ -11,7 +11,7 @@ void main() {
   final doc = jsonDecode(File('test/odometry_cases.json').readAsStringSync()) as Map;
   for (final c in (doc['cases'] as List).cast<Map>()) {
     test('odometry: ${c['name']}', () {
-      final odom = Odometry()..base = Base.fromJson(c['base'] as Map);
+      final odom = Odometry()..robot = MobileRobot.fromJson(c['mobile_robot'] as Map);
       final steps = c['steps'] as List;
       final expected = c['expected'] as List;
       for (var i = 0; i < steps.length; i++) {

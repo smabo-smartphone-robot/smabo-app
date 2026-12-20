@@ -19,7 +19,7 @@ void main() {
     final back = cv.imdecode(jpeg, cv.IMREAD_COLOR);
     expect((back.cols, back.rows), (768, 432));
     expect(snapshotJpeg(Uint8List.fromList([1, 2, 3])), isNull);
-    final r = jsonDecode(snapshotResult('h1', jpeg)['data'] as String) as Map;
+    final r = snapshotResult('h1', jpeg);
     expect((r['id'], r['status'], r['mime']), ('h1', 'succeeded', 'image/jpeg'));
     expect(base64Decode(r['data'] as String), jpeg);
   });

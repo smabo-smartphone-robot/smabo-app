@@ -1,4 +1,4 @@
-/// rosbridge JSON frames the hub sends (port of the earlier Python server's frames.py).
+/// rosbridge JSON frames the hub sends.
 library;
 
 import 'dart:convert';
@@ -20,9 +20,21 @@ String pub(String topic, Map<String, dynamic> msg) =>
 String notice(String source, String event, int total) =>
     jsonEncode({'op': 'notice', 'source': source, 'event': event, 'total': total});
 
+/// The message of a publish frame; `{}` when there is none.
+Map<String, dynamic> msgOf(Map<String, dynamic> frame) {
+  final msg = frame['msg'];
+  return msg is Map ? msg.cast<String, dynamic>() : {};
+}
+
+/// [key] of a message when it is a string with something in it (an empty one
+/// is the same as none), or null.
+String? textOf(Map msg, String key) {
+  final v = msg[key];
+  return v is String && v.isNotEmpty ? v : null;
+}
+
+/// The settings topics (`/config`, `/phone/config`, `/vision/config`):
 /// `msg.data` of a std_msgs/String publish frame, parsed as a JSON object.
-///
-/// rosbridge clients send the JSON as a string; some send the object itself.
 /// Anything else gives `{}`.
 Map<String, dynamic> dataJson(Map<String, dynamic> frame) {
   final msg = frame['msg'];
@@ -80,11 +92,11 @@ String twist(double forward, double turn) => pub('/cmd_vel', {
       'angular': {'x': 0.0, 'y': 0.0, 'z': turn},
     });
 
-/// `/servo/command`: one joint to [rad], now.
+/// `/joint_trajectory`: one joint to [rad], now.
 String servo(String joint, double rad) => servos({joint: rad});
 
-/// `/servo/command`: several joints, now.
-String servos(Map<String, double> to) => pub('/servo/command', {
+/// `/joint_trajectory`: several joints, now.
+String servos(Map<String, double> to) => pub('/joint_trajectory', {
       'joint_names': to.keys.toList(),
       'points': [
         {

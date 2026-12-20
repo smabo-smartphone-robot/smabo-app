@@ -1,7 +1,7 @@
-/// `/llm/input`: text an extension says to the conversation host.
+/// `/llm/prompt`: text an extension says to the conversation host.
 ///
-/// The data is the text as it is, or JSON `{"id", "text"}`. With an id:
-///   * the answer (`/llm/reply`) carries it, to the program that asked
+/// With an id:
+///   * the answer (`/llm/response`) carries it, to the program that asked
 ///   * the same id from the same program is not answered again, while it is
 ///     being answered and for [rememberFor] after: the same reply is sent once
 ///     more instead. To ask again, use a new id.
@@ -9,8 +9,7 @@
 /// again with its id. Without an id every text is answered.
 library;
 
-import 'dart:convert';
-
+import '../frames.dart' as frames;
 import 'agent.dart';
 
 class LlmInput {
@@ -18,20 +17,9 @@ class LlmInput {
   final String text;
   final String? id;
 
-  static LlmInput parse(String data) {
-    if (data.trimLeft().startsWith('{')) {
-      try {
-        final j = jsonDecode(data);
-        if (j is Map && j['text'] is String) {
-          final id = j['id'];
-          return LlmInput(j['text'] as String, id is String && id.isNotEmpty ? id : null);
-        }
-      } on FormatException {
-        // not JSON: the text itself
-      }
-    }
-    return LlmInput(data);
-  }
+  /// A smabo_interfaces/LlmPrompt message; null when it has no text field.
+  static LlmInput? parse(Map<String, dynamic> msg) =>
+      msg['text'] is String ? LlmInput(msg['text'] as String, frames.textOf(msg, 'id')) : null;
 }
 
 class _Asked {
@@ -51,9 +39,8 @@ class LlmInbox {
   static const rememberFor = Duration(seconds: 60);
   final Map<(Object, String), _Asked> _asked = {};
 
-  /// [data] came from [asker] (the same object or an equal one for the same program).
-  Future<void> take(Object asker, String data) async {
-    final input = LlmInput.parse(data);
+  /// [input] came from [asker] (the same object or an equal one for the same program).
+  Future<void> take(Object asker, LlmInput input) async {
     final id = input.id;
     if (id == null) {
       await agent.hear(input.text, via: 'text');

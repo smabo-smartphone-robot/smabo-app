@@ -36,7 +36,7 @@ class AppSettings {
 
   /// What is sent outside the phone (to a program connected as an extension,
   /// e.g. on a PC), any combination:
-  /// the text recognised here (`/speech/recognized`),
+  /// the text recognised here (`/speech_to_text`),
   bool sendText;
 
   /// the recorded utterance (`/speech/audio`; while the phone itself recognises
@@ -49,15 +49,15 @@ class AppSettings {
   /// and the camera video (WebRTC).
   bool sendVideo;
 
-  /// Odometry: the server integrates the ESP32's `/wheel_vel` into `/odom`
+  /// Odometry: the server integrates the ESP32's `/wheel_vels` into `/odom`
   /// (for smabo-web's drive view and outside). Off: no `/odom`; a program
-  /// outside can integrate `/wheel_vel` itself (smabo-ros `odom_source:=ros`).
+  /// outside can integrate `/wheel_vels` itself (smabo-ros `odom_source:=ros`).
   bool odomEnabled;
 
   /// What of it is sent outside: the odometry worked out here (`/odom`)
   bool sendOdom;
 
-  /// and the wheel speeds it comes from (`/wheel_vel`).
+  /// and the wheel speeds it comes from (`/wheel_vels`).
   bool sendWheelVel;
 
   /// UI language: 'auto' (follow the phone), 'en' or 'ja' (see I18n).
@@ -96,7 +96,7 @@ class AppSettings {
   List<FaceExpression> expressions;
 
   /// The currently shown expression (by its internal id). Switchable in
-  /// settings and by name via the `/expression` topic.
+  /// settings and by name via the `/robot_face/expression` topic.
   int activeExpressionId;
 
   /// The active expression's config, or the first available.

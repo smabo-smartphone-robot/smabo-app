@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:vector_math/vector_math_64.dart' as vm;
@@ -31,8 +30,8 @@ import 'protocol.g.dart';
 ///     WebRTC (see services/webrtc_service.dart), not as a ROS topic here.
 class RosTopics {
   // --- server: face / voice ---
-  static const lookAt = '/look_at';
-  static const speechRecognized = '/speech/recognized';
+  static const lookAt = '/robot_face/look_at';
+  static const speechRecognized = '/speech_to_text';
   static const speechSay = '/speech/say';
 
   /// Recorded utterance sent outside (smabo_interfaces/SpeechAudio:
@@ -41,8 +40,8 @@ class RosTopics {
   static const speechAudio = '/speech/audio';
 
   /// The facial expression to show, by name (ignoring case), received from
-  /// the server (std_msgs/String: `{data: '{"id": "1", "name": "Angry"}'}`).
-  static const faceExpression = '/expression';
+  /// the server (smabo_interfaces/ExpressionCommand: `{id: "1", name: "Angry"}`).
+  static const faceExpression = '/robot_face/expression';
 
   // --- server: sensors ---
   static const imu = '/imu/data';
@@ -56,10 +55,10 @@ class RosTopics {
   static const phoneConfigUrl = '/phone/config_url';
 
   // --- protocol check ---
-  /// Sent once per connect: `{"protocol", "client", "version"}` (std_msgs/String).
+  /// Sent once per connect: the protocol number and the version (smabo_interfaces/Hello).
   static const hello = '/hello';
 
-  /// The server's `{"protocol", "server", "version"}` (std_msgs/String).
+  /// The server's protocol number and version (smabo_interfaces/ServerInfo).
   static const serverInfo = '/server/info';
 }
 
@@ -84,33 +83,16 @@ class RosProtocol {
   static const subscribe = ProtocolTables.subscribe;
 
   /// The `/hello` message body.
-  static Map<String, dynamic> helloMsg() => {
-        'data': jsonEncode(
-            {'protocol': version, 'client': 'smabo-app', 'version': appVersion}),
-      };
+  static Map<String, dynamic> helloMsg() =>
+      {'protocol': version, 'client': 'smabo-app', 'version': appVersion};
 
-  /// A warning when `/server/info` names another protocol number, else null.
   /// Whether a program outside the phone (an extension) is connected:
   /// `/server/info` `ext`.
-  static bool serverInfoExtension(Map<String, dynamic> msg) {
-    try {
-      final info = jsonDecode(msg['data'] as String);
-      return info is Map && info['ext'] == true;
-    } catch (_) {
-      return false;
-    }
-  }
+  static bool serverInfoExtension(Map<String, dynamic> info) => info['ext'] == true;
 
-  static String? serverInfoWarning(Map<String, dynamic> msg) {
-    final raw = msg['data'];
-    if (raw is! String) return null;
-    Object? info;
-    try {
-      info = jsonDecode(raw);
-    } on FormatException {
-      return null;
-    }
-    if (info is! Map || info['protocol'] is! int) return null;
+  /// A warning when `/server/info` names another protocol number, else null.
+  static String? serverInfoWarning(Map<String, dynamic> info) {
+    if (info['protocol'] is! int) return null;
     final protocol = info['protocol'] as int;
     if (protocol == version) return null;
     return '${info['server'] ?? 'server'} ${info['version'] ?? '?'} speaks protocol '
@@ -141,7 +123,7 @@ Map<String, dynamic> rosHeader(String frameId, {DateTime? stamp}) {
 /// output is interoperable with `rosbridge_suite`.
 class RosMessages {
   // ---------------------------------------------------------------------- //
-  // geometry_msgs/PoseStamped (or Pose) ← /look_at  (eye-follow target)
+  // geometry_msgs/PoseStamped (or Pose) ← /robot_face/look_at  (eye-follow target)
   // ---------------------------------------------------------------------- //
   /// Parse a look-at target into a normalized 2D gaze direction.
   ///

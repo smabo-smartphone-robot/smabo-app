@@ -53,12 +53,12 @@ flowchart LR
 | 機能 | 説明 |
 |------|------|
 | **サーバー** | ESP32・smabo-web・外部のプログラムがつなぐ WebSocket（`:9090`、rosbridge v2.0 互換）。smabo-web の画面も同じポートで配る。`smabo-app.local` という名前で見つかる（mDNS）。スリープするとサーバーも止まるので、アプリを前面に出している間は画面を消さない |
-| **顔表示** | カスタマイズ可能な2Dアニメーション顔（表情・色・形・まぶた・回転）。`/expression`（id と表情の名前の JSON。結果は `/expression/result`）で表情、`/look_at`（PoseStamped）で視線を切替 |
+| **顔表示** | カスタマイズ可能な2Dアニメーション顔（表情・色・形・まぶた・回転）。`/robot_face/expression`（id と表情の名前。結果は `/robot_face/expression/result`）で表情、`/robot_face/look_at`（PoseStamped）で視線を切替 |
 | **センサ送信** | IMU（`/imu/data`）・GPS（`/gps/fix`）を送信 |
 | **カメラ映像** | WebRTC で smabo-web へ映像を送信。画像処理（顔・色・ArUco・QR）もスマホで行い、結果を `/vision/detections`・`/vision/markers` で送る |
-| **音声入力** | ウェイクワード「smabo」（または顔の画面の「話しかける」ボタン）のあとの発話をスマホで文字にして `/speech/recognized` で送る |
-| **発話** | `/speech/say`（id と文章の JSON）を受信して TTS で読み上げ、吹き出しを表示。結果（話し終えた・話さなかったなど）を `/speech/say/result` に返す |
-| **オドメトリ** | ESP32 の車輪の速さ（`/wheel_vel`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
+| **音声入力** | ウェイクワード「smabo」（または顔の画面の「話しかける」ボタン）のあとの発話をスマホで文字にして `/speech_to_text` で送る |
+| **発話** | `/speech/say`（id と文章）を受信して TTS で読み上げ、吹き出しを表示。結果（話し終えた・話さなかったなど）を `/speech/say/result` に返す |
+| **オドメトリ** | ESP32 の車輪の速さ（`/wheel_vels`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
 | **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データ・オドメトリ・車輪の速さのうち、設定で選んだものを送る。スマホで処理した結果の代わりに元のデータ（音声・映像・車輪の速さ）を送れば、外部のプログラムが自分で処理できる |
 
 ---
@@ -102,8 +102,8 @@ ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホ
 
 送信するトピックには送信元 prefix `/app` が付きます（サーバーが剥がして再配信）。
 
-- 送信: `/imu/data`, `/gps/fix`, `/speech/recognized`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/app_ice`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/expression/result`
-- 受信: `/look_at`, `/expression`, `/speech/say`, `/webrtc/answer`
+- 送信: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
+- 受信: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`
 - 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
 
 カメラ映像は WebSocket ではなく WebRTC で送ります（シグナリングだけサーバーを通る）。
@@ -159,15 +159,15 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 |---|---|
 | スマホ（`phone`、既定） | OS の音声認識で文字にします（無料） |
 | 外部サービス（`api`） | ウェイクワードのあとの言葉をスマホが録音し、ハブが OpenAI の `/audio/transcriptions` と同じ形の API に送ります（`url`・`model`・`api_key`）。有料のサービスでは、LLM がオフでも、話しかけるたびに料金がかかります |
-| 機能拡張に送る（`extension`） | 録音を `/speech/audio` で `id` を付けて機能拡張に送り、機能拡張が同じ `id` で `/speech/recognized` に返します（60 秒以内に 1 回。失敗は `error`）。機能拡張がつながっていない間はスマホで認識し、その文字は LLM に渡しません |
+| 機能拡張に送る（`extension`） | 録音を `/speech/audio` で `id` を付けて機能拡張に送り、機能拡張が同じ `id` で `/speech_to_text` に返します（60 秒以内に 1 回。失敗は `error`）。機能拡張がつながっていない間はスマホで認識し、その文字は LLM に渡しません |
 
-- 文字になったら、ハブが 2 つに分けます: `/speech/recognized`（smabo-web と機能拡張へのお知らせ）と、LLM の会話（LLM がオンのとき）。機能拡張が `/speech/recognized` を `/llm/input` に送り直すと、LLM が 2 回答えます
+- 文字になったら、ハブが 2 つに分けます: `/speech_to_text`（smabo-web と機能拡張へのお知らせ）と、LLM の会話（LLM がオンのとき）。機能拡張が `/speech_to_text` を `/llm/prompt` に送り直すと、LLM が 2 回答えます
 - LLM に渡すのは、選んだ場所で認識した文字だけです
 - 言語は、どの場所でも `voice.stt_locale` です。API キーの扱いは、LLM のキーと同じです
 
 #### 表情は名前で選ぶ
 
-表情は**名前**で指定します（`/expression` の JSON の `name`、設定の `face.expression`）。名前は大文字小文字と前後の空白を区別せずに照らし合わせ、同じ名前は付けられません（追加・複製では「Angry (copy) 2」のように番号が付きます）。知らない名前が届いたときは表示を変えず、ログに残します。番号（id）はアプリの中だけで使い、画面には出さず変更もできません（下の `/face/expressions/<id>` の URL でだけ使います）。表情の名前を変えたら、その名前で呼んでいる外部のプログラムなども合わせて直してください。
+表情は**名前**で指定します（`/robot_face/expression` の `name`、設定の `face.expression`）。名前は大文字小文字と前後の空白を区別せずに照らし合わせ、同じ名前は付けられません（追加・複製では「Angry (copy) 2」のように番号が付きます）。知らない名前が届いたときは表示を変えず、ログに残します。番号（id）はアプリの中だけで使い、画面には出さず変更もできません（下の `/face/expressions/<id>` の URL でだけ使います）。表情の名前を変えたら、その名前で呼んでいる外部のプログラムなども合わせて直してください。
 
 #### 表情（`/face/...`）
 
@@ -189,7 +189,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 ハブ（`packages/smabo_hub`）には、LLM を使うための 3 つの部品があります。スマホの中のハブでも、PC で動かすハブ（`dart run smabo_hub`）でも同じです。
 
 - **ツールの層**: LLM に使わせるツールは、すべてここを通ります。ツールがあるか・引数が形に合うかを確かめ、記録してから実行し、結果を返します。smabo 自身のツールは、下の一覧のとおりです。機能拡張が足したツールも、同じ層を通ります
-- **会話ホスト**: 聞いたことや文字で送られたことを LLM に渡し、LLM が選んだツールをツールの層で実行し、返事を読み上げます。毎回の答えは `/llm/reply` で smabo-web と機能拡張に届きます。既定はオフです。呼びすぎを防ぐため、答えるのは 1 分に 10 回までで、順番待ちは 3 つまでです（超えた分は `ok: false` で返します）
+- **会話ホスト**: 聞いたことや文字で送られたことを LLM に渡し、LLM が選んだツールをツールの層で実行し、返事を読み上げます。毎回の答えは `/llm/response` で smabo-web と機能拡張に届きます。既定はオフです。呼びすぎを防ぐため、答えるのは 1 分に 10 回までで、順番待ちは 3 つまでです（超えた分は `ok: false` で返します）
 - **MCP サーバー**: ハブと同じポートの `/mcp`（Streamable HTTP）。Claude Code・Gemini CLI・LM Studio などの外の LLM のホストから、同じツールを使えます
 
 **MCP のツールの一覧**（ハブが持つもの。会話ホストの LLM も、`say` のほかは同じツールを使います。LLM の返事はそのまま読み上げるので、`say` は見せません）
@@ -236,7 +236,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 - 次のときに止まります: 「止まって」「ストップ」など（LLM を通さずにすぐ止める）、ブラウザからの操作、許可をオフにしたとき、ESP32 との接続が切れたとき、車輪が回らないとき、時間切れ
 - LLM をオフにすると、LLM が始めた動きは止まります。MCP サーバーから始めた動きは続きます（「止まって」は LLM がオフでも効きます）
 - `move_arm` は、アームの手先を、今の位置から前・左・上に何 m と指定して動かします（1 回に各 20 cm まで、手先は 10 cm/s まで）。届かないときは動かず、いちばん近い所を返します。自分の体に入る動きもしません。手先の向きは選べません。`set_gripper` は、グリッパーを何 % 開くかです。物をつかめたかはわかりません
-- `move_arm` に要るアームの形は、アームを動かす機器が `/joints` の `arms` で知らせます。ESP32 で、アームの関節が `arm_joint_1`〜`arm_joint_4` だけのときは、smabo のアームの形を使います。同じ名前で別の形のアームを動かすと、手先の位置がずれます
+- `move_arm` に要るアームの形は、アームを動かす機器が `/joint_info` の `arms` で知らせます。ESP32 で、アームの関節が `arm_joint_1`〜`arm_joint_4` だけのときは、smabo のアームの形を使います。同じ名前で別の形のアームを動かすと、手先の位置がずれます
 - `move_arm` と `set_gripper` は、`photo` を付けると、動いたあとの写真も返します（「カメラを見る」の許可が要ります）。smabo の標準の取り付けでは、手先がスマホのカメラに写らないことがあります
 - `move` は、LiDAR か距離センサーがあれば、障害物の約 10 cm 手前で止まります。センサーがなければ止まらず、結果で「見ていない」と伝えます。見えるのは、センサーの高さと向きにある物だけです。`turn` と `move_arm` は障害物を見ません。距離センサーは自分で足せます（[smabo-esp32 の README](https://github.com/smabo-smartphone-robot/smabo-esp32#センサーを足す)）
 - 障害物はよけません。smabo-ros の `go_to_place` などは Nav2 がよけます
@@ -252,9 +252,9 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 - 位置のほかは、2.5 秒より古いデータは使わず、読めない理由を返します
 - 小さな LLM（例: Ollama の `qwen2.5:7b`）は、ツールを呼ばずに、調べたような距離や場所を答えることがあります。答えを安全の判断に使わないでください
 
-**接続状態**: `get_status` は、LiDAR とエンコーダーの状態も返します。ハブに届いているデータから判断するので、古い ESP32 や別のロボットでも使えます。サーボの基板の状態は、ESP32 に `GET /status` があるときだけわかります（ないときは「わからない」と返します）。サーボとモーターは信号を返さないので、つながっているかはわかりません。
+**接続状態**: `get_status` は、LiDAR とエンコーダーの状態も返します。ハブに届いているデータから判断するので、ESP32 以外のロボットでも使えます。サーボの基板の状態は、ESP32 に `GET /status` があるときだけわかります（ないときは「わからない」と返します）。サーボとモーターは信号を返さないので、つながっているかはわかりません。
 
-**API キーの保存**: スマホでは Android の Keystore・iOS の Keychain で暗号化して保存します。以前の版が平文で保存したキーは、最初の起動で移します。PC のハブではファイル（持ち主だけが読める権限）です。
+**API キーの保存**: スマホでは Android の Keystore・iOS の Keychain で暗号化して保存します。PC のハブではファイル（持ち主だけが読める権限）です。
 
 外の LLM のホストのつなぎ方（Claude Code の例）:
 
@@ -268,9 +268,9 @@ Claude Desktop・claude.ai のカスタムコネクタは Anthropic のクラウ
 
 - smabo-web: 「LLM」タブ
 - HTTP: `POST /llm/chat` に `{"text": "…", "speak": true}`（`speak` を false にすると読み上げない）。答え `{"input", "via", "text", "ok", "error"?}` が返ります
-- 機能拡張（smabo-ros など）: `/ext/llm/input` に `{"id", "text"}` の JSON（文だけでもよい）を送り、答えを `/llm/reply` で、同じ `id` で受け取ります。同じ `id` をもう一度送っても 2 回は処理せず、同じ答えを送ります（答えてから 60 秒まで）。もう一度頼むときは新しい `id` にします
+- 機能拡張（smabo-ros など）: `/ext/llm/prompt` に `id` と `text`（`text` だけでもよい）を送り、答えを `/llm/response` で、同じ `id` で受け取ります。同じ `id` をもう一度送っても 2 回は処理せず、同じ答えを送ります（答えてから 60 秒まで）。もう一度頼むときは新しい `id` にします
 
-**機能拡張のツール**: スマホの外のプログラム（smabo-ros など）は、`/ext/tools` にツールの定義（MCP のツールの定義と同じ形）を送って、ツールを足せます。`{"id", "tools": […]}` の形で送ると、結果の `/tools/status` に同じ `id` が付きます。呼ばれると `/tool/call` が届くので、同じ id で `/ext/tool/result` に結果を返します。切れると、そのツールは消えます。途中でやめるときは `/tool/cancel` が届きます。くわしくは smabo-protocol の README を見てください。
+**機能拡張のツール**: スマホの外のプログラム（smabo-ros など）は、`/ext/tools/list` にツールの一覧（`smabo_interfaces/ToolList`。中身は MCP のツールの定義と同じ）を送って、ツールを足せます。結果は `/tools/status` に、一覧に付けた `id` と一緒に届きます。呼ばれると `/tools/call` が届くので、同じ id で `/ext/tools/result` に結果を返します。切れると、そのツールは消えます。途中でやめるときは `/tools/cancel` が届きます。くわしくは smabo-protocol の README を見てください。
 
 PC でハブを動かすときは、`--llm-config <ファイル>` で設定を保存する場所を指定します（持ち主だけが読める権限で作ります）。
 
@@ -366,5 +366,5 @@ Android・iOS の欄に問題がないことを確認します。
 
 ## バージョンと互換性
 
-ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。対応表は
+ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。プロトコル番号の決まりは
 [smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#バージョンと互換性) にあります。
