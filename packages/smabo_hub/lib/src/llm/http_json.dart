@@ -4,13 +4,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-/// A browser page from anywhere may call it (smabo-web need not come from the hub).
-void allowAnyOrigin(HttpRequest req) => const {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    }.forEach(req.response.headers.set);
-
 /// The body as a JSON object, or null when it is not one.
 Future<Map<String, dynamic>?> readJson(HttpRequest req) async {
   try {
@@ -34,7 +27,6 @@ Future<bool> sendJson(HttpRequest req, int status, Object body) async {
 Future<bool> settingsApi(HttpRequest req, String path, Map<String, dynamic> Function() settings,
     Future<String?> Function(Map<String, dynamic>) change) async {
   if (req.uri.path != path || req.method == 'OPTIONS') return false; // the gateway answers preflights
-  allowAnyOrigin(req);
   switch (req.method) {
     case 'GET':
       return sendJson(req, 200, settings());

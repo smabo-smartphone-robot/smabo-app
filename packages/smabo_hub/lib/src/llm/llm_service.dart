@@ -120,7 +120,6 @@ class LlmService {
     if (await tools.permissions.handle(req, changePermissions)) return true;
     final seg = req.uri.pathSegments;
     if (seg.length != 2 || seg[0] != 'llm') return false;
-    allowAnyOrigin(req);
     switch ((req.method, seg[1])) {
       case ('GET', 'config'):
         await sendJson(req, 200, config.toJson());

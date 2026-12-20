@@ -23,7 +23,7 @@ Map<String, dynamic> wall(double x, {bool clockwise = false}) => scan((d) {
       return c > 0.2 ? x.abs() / c : 0;
     }, clockwise: clockwise);
 
-Map<String, dynamic> range(String name, num r, {num max = 2, num fov = 0}) =>
+Map<String, dynamic> range(String name, num? r, {num max = 2, num fov = 0}) =>
     {'header': {'frame_id': name}, 'field_of_view': fov, 'min_range': 0.0, 'max_range': max, 'range': r};
 
 Map<String, dynamic> config({bool lidar = false, Map sensors = const {}}) => {
@@ -108,13 +108,19 @@ void main() {
       expect(o.readings, {'front': 0.3, 'rear': 0.2, 'side': 0.01});
     });
 
-    test('0 is touched, max_range is nothing there, nonsense is dropped', () {
+    test('0 is touched, null or max_range is nothing there, nonsense is dropped', () {
       o.onRange(dev, range('bumper', 0, max: 0.01));
       expect(o.look(forward: true).room, lessThanOrEqualTo(0));
       o.onRange(dev, range('bumper', 0.01, max: 0.01));
       expect(o.look(forward: true).room, isNull);
       expect(o.look(forward: true).by, {'bumper'});
       expect(o.readings, {'bumper': null});
+      o.onRange(dev, range('front', 0.3));
+      o.onRange(dev, range('front', null)); // nothing in reach
+      expect(o.readings, {'bumper': null, 'front': null});
+      o.onRange(dev, {'header': {'frame_id': 'odd'}});
+      o.onRange(dev, {'header': {'frame_id': 'odd'}, 'range': 'x'});
+      expect(o.readings.containsKey('odd'), isFalse);
       o.onRange(dev, {'range': 1});
       o.onDeviceGone(dev);
       expect(o.look(forward: true).by, isEmpty);

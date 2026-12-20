@@ -64,16 +64,17 @@ void main() {
     expect(await server.start(), isTrue);
     final base = 'http://127.0.0.1:${server.boundPort}';
     final client = HttpClient();
-    Future<(int, String, HttpHeaders)> call(String method, String path, [String? body]) async {
+    Future<(int, String, HttpHeaders)> call(String method, String path, [String? body, String? origin]) async {
       final req = await client.openUrl(method, Uri.parse('$base$path'));
+      if (origin != null) req.headers.set('origin', origin);
       if (body != null) req.add(utf8.encode(body));
       final res = await req.close();
       return (res.statusCode, await utf8.decoder.bind(res).join(), res.headers);
     }
 
-    var (code, body, headers) = await call('GET', '/config');
+    var (code, body, headers) = await call('GET', '/config', null, 'http://192.168.1.5:9090');
     expect(code, 200);
-    expect(headers.value('access-control-allow-origin'), '*');
+    expect(headers.value('access-control-allow-origin'), 'http://192.168.1.5:9090');
     expect(jsonDecode(body)['voice']['wake_word'], 'smabo');
     (code, body, _) = await call('POST', '/config', '{"voice": {"wake_word": "ねえ"}}');
     expect(jsonDecode(body), {'ok': true, 'ignored': ['app.name']});
@@ -84,6 +85,10 @@ void main() {
     expect(code, 204);
     (code, _, _) = await call('GET', '/mode');
     expect(code, 404);
+    for (final (method, body) in [('GET', null), ('POST', '{}')]) {
+      (code, _, headers) = await call(method, '/config', body, 'http://evil.example'); // another site's page
+      expect((code, headers.value('access-control-allow-origin')), (403, null));
+    }
     client.close();
     await server.stop();
   });

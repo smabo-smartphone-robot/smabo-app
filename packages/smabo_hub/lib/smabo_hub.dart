@@ -7,6 +7,7 @@ export 'src/mobile_robot.dart' show MobileRobot;
 export 'src/joints.dart' show Joint, JointList;
 export 'src/hub.dart' show Hub, hubName, roleOfFrame, roleOfTopic, stripPrefix;
 export 'src/obstacles.dart' show BodySize, Mount, Obstacles, Way;
+export 'src/origin.dart' show admit, isLocalHost, originAllowed;
 export 'src/odometry.dart' show Odometry, OdomResult;
 export 'src/protocol.g.dart' show HubTables;
 export 'src/gateway.dart' show WebFiles;

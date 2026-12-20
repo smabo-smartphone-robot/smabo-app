@@ -116,7 +116,9 @@ class Obstacles {
 
   void onRange(Object from, Map msg) {
     final name = _frame(msg);
-    if (name != null) _ranges[(from, name)] = (msg, _clock());
+    // null: nothing in reach; anything else that is not a number says nothing
+    if (name == null || !msg.containsKey('range') || (msg['range'] != null && _num(msg['range']) == null)) return;
+    _ranges[(from, name)] = (msg, _clock());
   }
 
   void onDeviceGone(Object device) {

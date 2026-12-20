@@ -8,7 +8,7 @@
 ///   * GET (a stream from the server) is not offered: 405. So the tool list
 ///     has no change notifications (`listChanged: false`); hosts read it again
 ///   * methods: initialize, ping, tools/list, tools/call
-///   * a request from a web page of another site (its Origin) is refused
+///   * a request from a web page of another site is refused (origin.dart)
 library;
 
 import 'dart:convert';
@@ -31,11 +31,6 @@ class McpServer {
   Future<bool> handle(HttpRequest req) async {
     if (req.uri.path != mcpPath) return false;
     final res = req.response;
-    if (!_sameSite(req)) {
-      res.statusCode = HttpStatus.forbidden;
-      await res.close();
-      return true;
-    }
     if (req.method != 'POST') {
       res.statusCode = HttpStatus.methodNotAllowed;
       res.headers.set('allow', 'POST');
@@ -57,21 +52,6 @@ class McpServer {
     }
     await res.close();
     return true;
-  }
-
-  /// A page served from elsewhere must not reach the robot through the
-  /// user's browser (DNS rebinding): only no Origin, the hub's own, or localhost.
-  static bool _sameSite(HttpRequest req) {
-    final origin = req.headers.value('origin');
-    if (origin == null || origin == 'null') return origin == null;
-    final Uri o;
-    try {
-      o = Uri.parse(origin);
-    } on FormatException {
-      return false;
-    }
-    final host = req.headers.host;
-    return o.host == host || o.host == 'localhost' || o.host == '127.0.0.1';
   }
 
   /// One JSON-RPC message → its answer (null for a notification).
