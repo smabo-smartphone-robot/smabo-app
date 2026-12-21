@@ -8,12 +8,12 @@ import 'helpers.dart';
 
 const stop = {
   'op': 'publish',
-  'topic': '/web/cmd_vel',
+  'topic': '/cmd_vel',
   'msg': {'linear': {'x': 0, 'y': 0, 'z': 0}, 'angular': {'x': 0, 'y': 0, 'z': 0}}
 };
 const cmd = {
   'op': 'publish',
-  'topic': '/web/cmd_vel',
+  'topic': '/cmd_vel',
   'msg': {'linear': {'x': 0.3, 'y': 0, 'z': 0}, 'angular': {'x': 0, 'y': 0, 'z': 0}}
 };
 
@@ -58,7 +58,7 @@ void main() {
     final a = await web(hub);
     final b = await web(hub);
     await e.drain(50);
-    a.send(pub('/web/ping', {'data': 'x'}));
+    a.send(pub('/ping', {'data': 'x'}));
     expect(controls(await a.drain()).last, {'op': 'notice', 'event': 'control', 'holder': null, 'you': false});
     await b.drain(0);
 

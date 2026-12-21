@@ -166,7 +166,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(((r.servo.last['points'] as List).first['positions'] as List).single, closeTo(math.pi * 0.3, 1e-6));
       expect((await call(BuiltinTools.getStatus, {})).text, contains('"gripper_open_percent":80'));
-      r.c.send(pub('/esp32/config', {'data': '{"modes":{"servos":true},"servos":{"joints":{"arm_joint_1":{}}}}'}));
+      r.c.send(pub('/config', {'data': '{"modes":{"servos":true},"servos":{"joints":{"arm_joint_1":{}}}}'}));
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(await names(), isNot(contains(MotionTools.moveArm)));
       expect((await call(MotionTools.moveArm, {'up_m': 0.01})).reason, ToolReason.noArm);
@@ -194,7 +194,7 @@ void main() {
       final answering = Timer.periodic(const Duration(milliseconds: 20), (_) {
         for (final f in a.inbox.where((f) => f['topic'] == '/camera/snapshot')) {
           asked++;
-          a.send(pub('/app/camera/snapshot/result',
+          a.send(pub('/camera/snapshot/result',
               {'id': data(f)['id'], 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'AAAA'}));
         }
         a.inbox.clear();

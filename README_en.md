@@ -98,7 +98,7 @@ Smartphone (smabo-app)
 The parts of the app connect to the server inside the app (`ws://127.0.0.1:9090`) over WebSocket (rosbridge v2.0 compatible JSON).
 The ESP32, smabo-web and programs outside the phone connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
 
-Topics it sends carry the source prefix `/app` (the server strips it and re-broadcasts).
+The server tells who sent a message by the path each one connected to (`/app`, `/esp32`, `/web`, `/ext`). Topic names are the same when sent and when received.
 
 - Sends: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
 - Receives: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`
@@ -116,8 +116,8 @@ sequenceDiagram
   C->>S: advertise (topics it sends), subscribe (topics it takes)
   C->>S: /hello (protocol number)
   S-->>C: /server/info
-  C->>S: publish /app/imu/data etc. (with the source prefix)
-  S->>O: /imu/data without the prefix, to those who subscribed
+  C->>S: publish /imu/data etc.
+  S->>O: /imu/data, to those the sender's role sends it to
 ```
 
 
@@ -129,8 +129,8 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 |---|---|
 | `GET /config` | All settings (JSON) |
 | `POST /config` | Send partial JSON to change only those items. The reply is `{"ok": true, "ignored": [...]}` (unknown items, read-only items and values of the wrong type are ignored and listed) |
-| `/app/phone/config_url` | `http://<phone IP>:8081`. On connecting and every 5 seconds |
-| `/app/phone/config` | All settings (JSON string). On connecting and on every change (from the app's settings screen or over REST) |
+| `/phone/config_url` | `http://<phone IP>:8081`. On connecting and every 5 seconds |
+| `/phone/config` | All settings (JSON string). On connecting and on every change (from the app's settings screen or over REST) |
 
 ```json
 {
@@ -266,9 +266,9 @@ Claude Desktop's and claude.ai's custom connectors connect from Anthropic's clou
 
 - smabo-web: the LLM tab
 - HTTP: `POST /llm/chat` with `{"text": "…", "speak": true}` (`speak` false: not read aloud); the answer `{"input", "via", "text", "ok", "error"?}` comes back
-- Extensions (such as smabo-ros): send an `id` and a `text` (or the `text` alone) on `/ext/llm/prompt` and read the answer on `/llm/response` with the same `id`. The same `id` sent again is not answered twice; the same answer is sent once more (until 60 seconds after it). To ask again, use a new `id`
+- Extensions (such as smabo-ros): send an `id` and a `text` (or the `text` alone) on `/llm/prompt` and read the answer on `/llm/response` with the same `id`. The same `id` sent again is not answered twice; the same answer is sent once more (until 60 seconds after it). To ask again, use a new `id`
 
-**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending a list of tools (`smabo_interfaces/ToolList`, with what an MCP tool definition has) on `/ext/tools/list`. The result comes on `/tools/status` with the `id` of the list. A call arrives on `/tools/call`; answer on `/ext/tools/result` with the same id. The tools go away when the program disconnects. `/tools/cancel` arrives when a call must end early. See smabo-protocol's README.
+**Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending a list of tools (`smabo_interfaces/ToolList`, with what an MCP tool definition has) on `/tools/list`. The result comes on `/tools/status` with the `id` of the list. A call arrives on `/tools/call`; answer on `/tools/result` with the same id. The tools go away when the program disconnects. `/tools/cancel` arrives when a call must end early. See smabo-protocol's README.
 
 When the hub runs on a PC, `--llm-config <file>` says where the settings are kept (the file is made readable by its owner only).
 

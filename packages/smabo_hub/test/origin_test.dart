@@ -82,9 +82,9 @@ void main() {
 
     test('another site cannot open the WebSocket', () async {
       await expectLater(
-          WebSocket.connect('ws://127.0.0.1:${hub.port}/', headers: {'origin': 'http://evil.example'}),
+          WebSocket.connect('ws://127.0.0.1:${hub.port}/web', headers: {'origin': 'http://evil.example'}),
           throwsA(isA<WebSocketException>()));
-      final ws = await WebSocket.connect('ws://127.0.0.1:${hub.port}/', headers: {'origin': 'http://localhost:5173'});
+      final ws = await WebSocket.connect('ws://127.0.0.1:${hub.port}/web', headers: {'origin': 'http://localhost:5173'});
       await ws.close();
     });
 

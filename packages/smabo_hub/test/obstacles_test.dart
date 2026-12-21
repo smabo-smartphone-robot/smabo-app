@@ -43,8 +43,8 @@ class Robot {
       }
       c.inbox.clear();
       x += v * 0.025;
-      c.send(pub('/esp32/wheel_vels', {'left': v, 'right': v, 'dt': 0.025}));
-      tell(x).forEach((topic, msg) => c.send(pub('/esp32$topic', msg)));
+      c.send(pub('/wheel_vels', {'left': v, 'right': v, 'dt': 0.025}));
+      tell(x).forEach((topic, msg) => c.send(pub(topic, msg)));
     });
   }
   final TestWs c;
@@ -150,7 +150,7 @@ void main() {
     Future<ToolResult> call(String tool, Map<String, dynamic> args) => hub.llm.tools.call(tool, args, caller: 'test');
     Future<Robot> robot(Map<String, Map<String, dynamic>> Function(double x) tell, {Map<String, dynamic>? cfg}) async {
       final c = await esp32(hub);
-      c.send(pub('/esp32/config', {'data': jsonEncode(cfg ?? config())}));
+      c.send(pub('/config', {'data': jsonEncode(cfg ?? config())}));
       final r = Robot(c, tell);
       await Future<void>.delayed(const Duration(milliseconds: 150));
       return r;
@@ -204,13 +204,13 @@ void main() {
           ];
       final w = await web(hub), a = await app(hub), e = await esp32(hub);
       await w.drain();
-      final cfg = pub('/esp32/config', {'data': jsonEncode(config(lidar: true))});
+      final cfg = pub('/config', {'data': jsonEncode(config(lidar: true))});
       e.send(cfg);
       e.send(cfg);
       expect(sent(await w.drain()).single['sensors'], [{'name': 'laser', 'x': 0.0, 'y': 0.0, 'yaw': 0.0}]);
       final pi = await esp32(hub); // a computer with only a sensor
-      pi.send(pub('/esp32/sensor_info', {'sensors': [{'name': 'door', 'x': 0.1}]}));
-      pi.send(pub('/esp32/range', range('door', 0.5)));
+      pi.send(pub('/sensor_info', {'sensors': [{'name': 'door', 'x': 0.1}]}));
+      pi.send(pub('/range', range('door', 0.5)));
       final got = await w.drain();
       expect([for (final s in sent(got).single['sensors'] as List) s['name']], ['laser', 'door']);
       expect(topics(got), contains('/range'));

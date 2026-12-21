@@ -2,10 +2,11 @@
 
 /// The server's view of the protocol: who publishes and reads what.
 class HubTables {
-  static const version = 4;
+  static const version = 5;
 
-  /// Source prefix of each role (`ext` = a program outside the phone, e.g. smabo-ros).
-  static const prefixes = <String, String>{
+  /// The WebSocket path of each role (`ext` = a program outside the phone, e.g. smabo-ros):
+  /// a client connects to `ws://<server>:9090<path>`, and the path is its role.
+  static const endpoints = <String, String>{
     'web': '/web',
     'app': '/app',
     'esp32': '/esp32',
@@ -121,6 +122,11 @@ class HubTables {
       '/server/info',
     },
     'ext': {
+      '/cmd_vel',
+      '/joint_trajectory',
+      '/robot_face/expression',
+      '/robot_face/look_at',
+      '/speech/say',
       '/odom',
       '/wheel_vels',
       '/joint_states',
@@ -150,21 +156,11 @@ class HubTables {
     },
   };
 
-  /// /web and /ext topics delivered to smabo-app (not the ESP32).
+  /// web and ext topics delivered to smabo-app (not the ESP32).
   static const appTopics = <String>{
     '/robot_face/expression',
     '/robot_face/look_at',
     '/speech/say',
   };
 
-  /// Commands from web and app also copied to the extension, as `/observed/<role><topic>` (read only).
-  static const observe = <String>{
-    '/cmd_vel',
-    '/joint_trajectory',
-    '/robot_face/expression',
-    '/robot_face/look_at',
-    '/speech/say',
-  };
-
-  static const observedPrefix = '/observed';
 }
