@@ -85,7 +85,7 @@ class HubService {
     }
     webBundled = web != null;
     final hub = Hub(web: web, inApp: true, log: (m) => _log('hub: $m'))..onClientsChanged = onChange;
-    // the LLM and speech recognition settings (smabo-web's Config tab) are kept with the app's
+    // the LLM, speech recognition and connection settings (smabo-web's Config tab) are kept with the app's
     await hub.llm.useStore(PrefsLlmConfigStore(log: _log));
     for (final changes in [hub.llm.changes, hub.speech.changes]) {
       _settingsSubs.add(changes.listen((_) => onSettingsChanged?.call()));
@@ -156,7 +156,7 @@ class DeviceSecretStore implements SecretStore {
       value.isEmpty ? _s.delete(key: key) : _s.write(key: key, value: value);
 }
 
-/// The hub's LLM and speech recognition settings: the API keys in [secrets], the rest in the app's
+/// The hub's settings (LLM, speech recognition, tools): the API keys in [secrets], the rest in the app's
 /// preferences (one JSON string). Keys an earlier version left in the
 /// preferences are moved over when read.
 class PrefsLlmConfigStore implements LlmConfigStore {

@@ -2,7 +2,7 @@
 
 /// smabo-app's side of the protocol (see ros_compat.dart).
 class ProtocolTables {
-  static const version = 5;
+  static const version = 6;
   /// The WebSocket path the app connects to: the server knows the role from it.
   static const endpoint = '/app';
 

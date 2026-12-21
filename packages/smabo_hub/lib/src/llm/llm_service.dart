@@ -31,7 +31,7 @@ class LlmService {
   LlmService(ToolHost host, {required String version, required this.log, SpeechInput? speech, DateTime Function()? now})
       : speech = speech ?? SpeechInput(log: log),
         config = LlmConfig() {
-    this.speech.save = _save;
+    this.speech.save = save;
     tools = ToolExecutor(host);
     agent = Agent(tools: tools, config: () => config, log: log, onReply: (r) => onReply?.call(r));
     inbox = LlmInbox(agent, log: log, resend: (r) => onReply?.call(r), now: now);
@@ -73,7 +73,8 @@ class LlmService {
     }
   }
 
-  Future<void> _save() async {
+  /// Write every setting to the store (the speech recognition's and the tools' too).
+  Future<void> save() async {
     try {
       await _store?.save({...config.toJson(withKey: true), ...speech.config.toSaved(), ...tools.permissions.toJson()});
     } catch (e) {
@@ -90,7 +91,7 @@ class LlmService {
     // nothing it started goes on moving; what the MCP server's apps started does
     if (wasOn && !config.enabled && tools.movingFor == 'agent') tools.stopMoves(ToolReason.turnedOff);
     agent.reset();
-    await _save();
+    await save();
     log('llm: settings changed (${[for (final k in patch.keys) k == 'api_key' ? '$k (hidden)' : k].join(', ')})');
     if (!_changes.isClosed) _changes.add(null);
     return null;
@@ -102,7 +103,7 @@ class LlmService {
     if (err != null) return err;
     if (tools.moving != null && !tools.permissions.allowMotion) tools.stopMoves(ToolReason.turnedOff);
     agent.reset(); // it may have said it cannot
-    await _save();
+    await save();
     log('tools: allowed: ${[for (final e in tools.permissions.toJson().entries) if (e.value == true) e.key].join(', ')}');
     return null;
   }

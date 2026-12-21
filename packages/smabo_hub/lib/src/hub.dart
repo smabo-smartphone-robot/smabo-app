@@ -2,51 +2,44 @@
 ///
 /// It speaks a rosbridge v2.0 subset:
 ///
-///   1. connect to the path of its role, `ws://<hub>:9090/web` (or `/app`,
-///      `/esp32`, `/ext`); the path is the role for as long as it stays
-///      connected (no pairing: anyone on the LAN may connect)
-///   2. subscribe to what it reads (only what its role's table allows; the
-///      hub sends a topic to those that asked for it, never back to the
-///      sender), then publish (only what its role's table allows, checked by
-///      the rules below)
+///   1. connect to a path: the role's, `ws://<hub>:9090/web` (or `/app`,
+///      `/esp32`), or for a program outside the phone any name of its
+///      own (`/ros`, `/logger` …).
+///      The path is who it is for as long as it stays connected (no pairing:
+///      anyone on the LAN may connect)
+///   2. subscribe to what it reads, then publish
 ///   3. `/hello` once; the hub answers on `/server/info`
 ///
-/// Routing:
-///   web   → /cmd_vel, /joint_trajectory (one browser at a time, control.dart) and
-///           /ping → esp32; /robot_face/expression, /robot_face/look_at, /speech/say and the camera
-///           preview signalling (/webrtc/preview, web_answer, web_ice) and
-///           /vision/config → app; a topic not in web's table is dropped
-///   app   → /cmd_vel, /joint_trajectory (image-processing tracking) → esp32;
-///           /webrtc/offer, /webrtc/ice_candidate, /speech/audio → ext;
-///           /camera/snapshot/result stays in the hub; the rest → web
-///           (and to ext when it reads the topic)
-///   esp32 → /wheel_vels is integrated into /odom (unless [Hub.odomEnabled] is off,
-///           or the device sends its own /odom, which is then used instead);
-///           everything → web (and ext);
-///           /config and /joint_states also → app (the tracking needs the joints);
-///           /config also becomes the list of joints, /joint_info (joints.dart),
-///           → web, app and ext, and how it drives, /mobile_robot_info (mobile_robot.dart),
-///           → web and ext, and where its distance sensors sit, /sensor_info
-///           (obstacles.dart), → web and ext (a device may send its own of any instead)
-///   ext   → /cmd_vel, /joint_trajectory → esp32 (not held by the browsers'
-///           control, but waits [handFirst] after a person sent the same); /robot_face/expression, /robot_face/look_at, /speech/say and /webrtc/answer
-///           → app; the rest → web
+/// Who gets a topic is decided by who asked for it: the hub hands what is
+/// published to every connection that subscribed, never back to the sender.
+/// web, app and esp32 send and read the topics of their tables; a program
+/// outside any topic (its own too). What the hub itself says (`/server/info`, `/joint_info` …) no one else can send.
+///
+/// What the hub does besides:
+///   - one browser drives at a time (control.dart)
+///   - it uses what the devices (esp32) send for its own work, and only that:
+///     /wheel_vels becomes /odom (unless [Hub.odomEnabled] is off, or the device
+///     sends its own); /config becomes /joint_info (joints.dart),
+///     /mobile_robot_info (mobile_robot.dart) and /sensor_info (obstacles.dart),
+///     unless a device sends its own. The same topics from a program outside
+///     are handed on and nothing more
+///   - it takes in what is said to it: /hello, /tools/list, /tools/result,
+///     /llm/prompt, the answers to the recordings it asked to recognise, and
+///     /camera/snapshot/result
+///   - web's /vision/config is a change asked of smabo-app and goes only there;
+///     smabo-app then says the settings as they are
 ///
 /// The esp32 role is whatever moves the robot, and there may be several (an
 /// ESP32 with the wheels, a program on a PC with an arm): their joints make one
-/// list, a command goes to the device that has the joint or that
-/// drives ([Hub._toDevices]), and each is forgotten when it leaves. One program may
-/// connect both as a device and as ext; with the same `program` in both
-/// `/hello`s it does not get its own data back.
+/// list, and each is forgotten when it leaves. All get the commands. One program may
+/// connect both as a device and with its own connection; with the same `program`
+/// in both `/hello`s it does not get its own data back.
 ///
 /// Commands with a result (protocol.json `commands`): a command
-/// (`/speech/say` …, from web or ext) goes to its handler (app), which
-/// answers on the result topic with the same id; the result reaches web and ext.
-/// Commands to the robot and the face (`/cmd_vel`, `/speech/say` …), whoever
-/// sends them, may also be read by ext, so a ROS 2 program can see everything;
-/// it does not get its own back.
+/// (`/speech/say` …) is done by its handler (app), which answers on the result
+/// topic with the same id.
 ///
-/// Image processing runs in smabo-app. `ext` is any program outside (smabo-ros
+/// Image processing runs in smabo-app. In the code `ext` is any program outside (smabo-ros
 /// is one example); the hub assumes nothing about what it uses. Without one
 /// the robot still drives, talks, sees and streams its camera.
 ///
@@ -95,13 +88,11 @@ const roles = ['web', 'app', 'esp32', 'ext'];
 
 // Topics a device publishes to say where its REST API is (kept for the relay)
 const _urlTopics = {'esp32': '/config_url', 'app': '/phone/config_url'};
-const _webToApp = {'/webrtc/preview', '/webrtc/preview/answer', '/webrtc/preview/ice_candidate', '/vision/config'};
-const _appToExt = {'/webrtc/offer', '/webrtc/ice_candidate', '/speech/audio'};
-const _extToApp = {'/webrtc/answer'};
+const _robotInfo = {'/joint_info', '/mobile_robot_info', '/sensor_info'}; // a device may say its own
 const _appResults = {'/speech/say/result', '/robot_face/expression/result', _photo};
 const _photo = '/camera/snapshot/result'; // kept in the hub: only the tool `look` gets it
 
-/// The role whose WebSocket path is [path] (e.g. `/web` → `web`), or null.
+/// The fixed role whose WebSocket path is [path] (e.g. `/web` → `web`), or null.
 String? roleOfPath(String path) {
   for (final e in HubTables.endpoints.entries) {
     if (path == e.value || path == '${e.value}/') return e.key;
@@ -109,9 +100,16 @@ String? roleOfPath(String path) {
   return null;
 }
 
+/// The name of the program outside the phone that connects to [path] (`/ros`:
+/// ros), or null when it cannot be one. Any name will do.
+String? programOfPath(String path) => RegExp(r'^/([A-Za-z0-9][A-Za-z0-9_-]{0,31})/?$').firstMatch(path)?[1];
+
+/// May anyone outside send [topic]? (Not what only the hub says.)
+bool _outsideMaySend(String topic) => !HubTables.serverOnly.contains(topic) && !HubTables.internal.contains(topic);
+
 /// One open WebSocket.
 class Conn {
-  Conn(this.ws, String remote, this.role) : remote = remote.startsWith('::ffff:') ? remote.substring(7) : remote;
+  Conn(this.ws, String remote, this.role, {this.path = ''}) : remote = remote.startsWith('::ffff:') ? remote.substring(7) : remote;
   final WebSocket ws;
 
   /// The peer's address as the hub sees it (an IPv4-mapped IPv6 address is shown as IPv4).
@@ -120,8 +118,14 @@ class Conn {
   /// When it connected (UNIX seconds).
   final int since = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-  /// web, app, esp32 or ext: the path it connected to.
+  /// web, app, esp32, or ext (a program outside the phone).
   final String role;
+
+  /// ext: the name it connected with (the path without the slash).
+  final String path;
+
+  /// For the log.
+  String get label => role == 'ext' ? path : role;
   Hello? hello;
   String name = '';
   final Set<String> previewPeers = {};
@@ -140,12 +144,26 @@ class Conn {
   /// Which of its parts have sent data.
   final PartsSeen parts = PartsSeen();
 
-  /// Topics it asked for (`subscribe`), among those its role may read.
+  /// Topics it asked for (`subscribe`).
   final Set<String> subs = {};
+
+  /// ext: topics it has sent (shown in smabo-web), and those that were refused (logged once each).
+  final Set<String> sent = {};
+  final Set<String> refused = {};
+  static const _maxSent = 200;
+
+  /// The fixed roles have their topics; a program outside any but the hub's own.
+  bool mayRead(String topic) =>
+      role == 'ext' ? !HubTables.internal.contains(topic) : HubTables.subscribe[role]?.contains(topic) ?? false;
+
+  bool maySend(String topic) => role == 'ext' ? _outsideMaySend(topic) : HubTables.publish[role]?.contains(topic) ?? false;
+
+  /// Notes that it sent [topic]; true the first time.
+  bool noteSent(String topic) => sent.length < _maxSent && sent.add(topic);
 
   /// [text] (a publish of [topic]) when it asked for [topic].
   void publish(String topic, String text) {
-    if (subs.contains(topic)) send(text);
+    if (subs.contains(topic) && mayRead(topic)) send(text);
   }
 
   void send(String text) {
@@ -182,17 +200,6 @@ class Hub {
   bool odomEnabled = true;
   int _webCount = 0;
 
-  /// A person at the controls of a browser comes first: an outside program's
-  /// `/cmd_vel` or `/joint_trajectory` (e.g. a navigation, a motion plan) is
-  /// left out until this long after the person's last one on the same topic.
-  static const handFirst = Duration(seconds: 1);
-  final _sinceHand = {for (final t in controlTopics) t: Stopwatch()};
-
-  /// A person sent [topic] less than [handFirst] ago.
-  bool _handOn(String topic) {
-    final w = _sinceHand[topic];
-    return w != null && w.isRunning && w.elapsed < handFirst;
-  }
   // Where each device's REST API is: role → (url, connection that announced it)
   final Map<String, (String, Conn)> _deviceUrls = {};
   // The app's image-processing settings, for browsers that join later
@@ -203,6 +210,7 @@ class Hub {
   // Where the robot is, from a device's own /odom
   (double, double, double)? _ownPose;
   late final Gateway _gateway = Gateway(this);
+
 
   /// The tool layer, the conversation host and the MCP server (llm/).
   late final LlmService llm = LlmService(_HubToolHost(this), version: version, log: log, speech: speech)
@@ -229,10 +237,11 @@ class Hub {
   Future<void> start({Object address = '0.0.0.0', int port = 9090}) async {
     _server = await HttpServer.bind(address, port, shared: true);
     _server!.listen(_onRequest);
-    log('listening on ws://${_server!.address.address}:${_server!.port}/<role> (${HubTables.endpoints.values.join(', ')})');
+    log('listening on ws://${_server!.address.address}:${_server!.port}/<path> (${HubTables.endpoints.keys.join(', ')}, or any name for a program outside)');
   }
 
   Future<void> stop() async {
+    _tellPrograms?.cancel();
     for (final set in _byRole.values) {
       for (final c in set.toList()) {
         await c.ws.close();
@@ -254,8 +263,9 @@ class Hub {
       }
       if (WebSocketTransformer.isUpgradeRequest(req)) {
         final role = roleOfPath(req.uri.path);
-        if (role == null) {
-          // not a role's path: nothing to connect to
+        final path = programOfPath(req.uri.path);
+        if (role == null && path == null) {
+          log('refused a connection to ${req.uri.path}: use a name such as /ros');
           req.response.statusCode = HttpStatus.notFound;
           await req.response.close();
           return;
@@ -263,7 +273,7 @@ class Hub {
         final ws = await WebSocketTransformer.upgrade(req);
         ws.pingInterval = const Duration(seconds: 5);
         final remote = req.connectionInfo?.remoteAddress.address ?? '?';
-        unawaited(_handleWs(Conn(ws, remote, role)));
+        unawaited(_handleWs(Conn(ws, remote, role ?? 'ext', path: path ?? '')));
         return;
       }
       if (await speech.handle(req)) return;
@@ -331,12 +341,25 @@ class Hub {
         'exts': [
           for (final c in _byRole['ext']!)
             {
+              'name': c.path,
               'addr': c.remote,
               'client': c.hello?.client ?? '',
               'version': c.hello?.version ?? '',
               'since': c.since,
+              'publishes': c.sent.toList()..sort(),
+              'reads': [for (final t in c.subs) if (c.mayRead(t)) t]..sort(),
             }
         ],
+      });
+
+  Timer? _tellPrograms;
+
+  /// What a program outside sends or reads changed: told to the browsers a
+  /// moment later (a program asks for many topics at once).
+  void _programsChanged() =>
+      _tellPrograms ??= Timer(const Duration(milliseconds: 300), () {
+        _tellPrograms = null;
+        _pub('web', '/server/info', _infoFrame());
       });
 
   void _sendRole(String role, String text) {
@@ -350,7 +373,7 @@ class Hub {
   void _join(Conn c) {
     final role = c.role;
     _byRole[role]!.add(c);
-    log('$role connected from ${c.remote} (total=${count(role)})');
+    log('${c.label} connected from ${c.remote} (total=${count(role)})');
     onClientsChanged?.call();
     if (role != 'web') {
       c.send(_infoFrame());
@@ -380,7 +403,7 @@ class Hub {
   void _leave(Conn c) {
     final role = c.role;
     _byRole[role]!.remove(c);
-    log('$role disconnected (total=${count(role)})');
+    log('${c.label} disconnected (total=${count(role)})');
     onClientsChanged?.call();
     final url = _deviceUrls[role];
     if (url != null && identical(url.$2, c)) _deviceUrls.remove(role);
@@ -430,6 +453,13 @@ class Hub {
     final topic = frame['topic'];
     if (topic is! String) return;
     final t = topic;
+    // a device may also say its robot's information and topics of its own
+    final device = role == 'esp32' && (_robotInfo.contains(t) || _outsideMaySend(t));
+    if (!device && !c.maySend(t)) {
+      if (c.refused.length < 50 && c.refused.add(t)) log('${c.label} may not send $t; dropped');
+      return;
+    }
+    if (role == 'ext' && c.noteSent(t)) _programsChanged();
     if (t == _urlTopics[role]) {
       final msg = frame['msg'];
       final url = msg is Map ? msg['data'] : null;
@@ -485,87 +515,64 @@ class Hub {
     }
   }
 
-  /// To ext as well (see [_pub]).
-  void _alsoExt(String topic, String text, {Conn? from}) => _pub('ext', topic, text, from: from);
+  /// A publish of [topic] to everyone who asked for it.
+  void _relay(String topic, String text, {Conn? from}) {
+    for (final role in roles) {
+      _pub(role, topic, text, from: from);
+    }
+  }
 
-  /// A client asks for a topic (or stops): only what its role may read.
+  /// A client asks for a topic (or stops).
   /// What the hub keeps (the robot's information, the image processing's
   /// settings) is sent at once.
   void _onSubscribe(Conn c, Map<String, dynamic> frame) {
     final topic = frame['topic'];
     if (topic is! String) return;
     if (frame['op'] == 'unsubscribe') {
-      c.subs.remove(topic);
+      if (c.subs.remove(topic) && c.role == 'ext') _programsChanged();
       return;
     }
-    if (!HubTables.subscribe[c.role]!.contains(topic)) {
-      log('${c.role} may not read $topic; not subscribed');
+    if (!c.mayRead(topic)) {
+      log('${c.label} may not read $topic');
       return;
     }
-    if (!c.subs.add(topic)) return;
+    if (c.subs.length >= 1000 || !c.subs.add(topic)) return;
+    if (c.role == 'ext') _programsChanged();
     final kept = _robot[topic] ?? (topic == '/vision/config' ? _visionConfigFrame : null);
     if (kept != null) c.send(kept);
   }
 
-  /// A command to the device it is for: `/cmd_vel` to the one that drives,
-  /// `/joint_trajectory` to those with the joints it names. When none is known
-  /// for it, to every device.
-  /// What goes to the devices also goes to ext, to read ([from]: who sent it).
-  void _toDevices(Map<String, dynamic> frame, {Conn? from}) {
-    final topic = frame['topic'] as String, msg = frame['msg'], text = jsonEncode(frame);
-    final devices = _byRole['esp32']!.toList();
-    var to = <Conn>[];
-    if (topic == '/cmd_vel' && _driver != null && _says('/mobile_robot_info')) {
-      to = [_driver!];
-    } else if (topic == '/joint_trajectory' && devices.length > 1) {
-      final names = msg is Map && msg['joint_names'] is List ? msg['joint_names'] as List : const [];
-      to = [
-        for (final d in devices)
-          if (d.joints?.joints.any((j) => names.contains(j.name)) ?? false) d
-      ];
-    }
-    for (final d in to.isEmpty ? devices : to) {
-      d.publish(topic, text);
-    }
+  /// A command to the robot, to everyone who asked for it.
+  void _command(Map<String, dynamic> frame, {Conn? from}) {
+    final topic = frame['topic'] as String, text = jsonEncode(frame);
+    _pub('esp32', topic, text, from: from);
     _pub('ext', topic, text, from: from);
   }
 
-  /// To smabo-app (the face and the voice), and to ext, to read.
-  void _toApp(String topic, String text, {Conn? from}) {
-    _pub('app', topic, text, from: from);
-    if (HubTables.appTopics.contains(topic)) _pub('ext', topic, text, from: from);
-  }
-
   void _fromWeb(Conn c, String topic, Map<String, dynamic> frame) {
-    if (!HubTables.publish['web']!.contains(topic)) return;
     if (controlTopics.contains(topic) && !isStop(frame)) {
       final (allowed, changed) = control.allow(c, c.name);
       if (changed) _controlChanged(stop: false); // nobody was driving
       if (!allowed) return; // another browser drives
-      _sinceHand[topic]!
-        ..reset()
-        ..start();
     }
     if (controlTopics.contains(topic) && llm.tools.moving != null) {
       // a hand on the controls (also a stop) ends what the LLM is doing
       llm.tools.stopMoves(isStop(frame) ? ToolReason.stopped : ToolReason.drivenFromBrowser);
     }
     final text = jsonEncode(frame);
-    if (_webToApp.contains(topic)) {
-      if (topic == '/webrtc/preview') {
-        final d = frames.msgOf(frame);
-        final peer = d['peer'];
-        if (peer is String) {
-          d['enabled'] == true ? c.previewPeers.add(peer) : c.previewPeers.remove(peer);
-        }
+    if (topic == '/webrtc/preview') {
+      final d = frames.msgOf(frame);
+      final peer = d['peer'];
+      if (peer is String) {
+        d['enabled'] == true ? c.previewPeers.add(peer) : c.previewPeers.remove(peer);
       }
-      _toApp(topic, text, from: c);
-    } else if (HubTables.appTopics.contains(topic)) {
-      _toApp(topic, text, from: c);
+    }
+    if (topic == '/vision/config') {
+      _pub('app', topic, text, from: c); // a change asked of smabo-app, not the settings themselves
     } else if (controlTopics.contains(topic)) {
-      _toDevices(frame, from: c);
+      _command(frame, from: c);
     } else {
-      _pub('esp32', topic, text, from: c);
+      _relay(topic, text, from: c);
     }
   }
 
@@ -585,11 +592,11 @@ class Hub {
       if (voice is Map && voice['stt_locale'] is String) speech.locale = voice['stt_locale'] as String;
     }
     if (topic == '/speech/audio' && speech.config.source == 'api') unawaited(_transcribe(frame));
-    if (_appToExt.contains(topic)) {
+    if (topic == '/speech/audio') {
       if (!extWithheld.contains(topic)) {
-        final id = topic == '/speech/audio' && extConnected ? speech.askExtension() : null;
+        // withheld: e.g. kept for the hub's own speech-to-text
+        final id = extConnected ? speech.askExtension() : null;
         _pub('ext', topic, id == null ? text : jsonEncode({...frame, 'msg': {...frame['msg'] as Map, 'id': id}}), from: c);
-        // withheld: e.g. /speech/audio kept for the hub's own speech-to-text
       }
       return;
     }
@@ -597,7 +604,7 @@ class Hub {
       // tracking a face or a marker: like smabo-app's vision, not held by
       // the browsers' control
       _otherDriver(topic);
-      _toDevices(frame, from: c);
+      _command(frame, from: c);
       return;
     }
     if (topic == '/vision/config') {
@@ -610,10 +617,7 @@ class Hub {
     } else if (topic == '/gps/fix' && frame['msg'] is Map) {
       llm.tools.senses.onGps(frame['msg'] as Map);
     }
-    void tell() {
-      _pub('web', topic, text, from: c);
-      _alsoExt(topic, text, from: c);
-    }
+    void tell() => _relay(topic, text, from: c);
 
     if (topic == '/speech_to_text' && speech.config.source == 'phone') {
       _heard(frames.textOf(frames.msgOf(frame), 'text') ?? '', tell: tell);
@@ -649,14 +653,11 @@ class Hub {
         llm.tools.motion.onOdom((r.x, r.y, r.theta));
         if (odomEnabled) {
           final o = frames.odom(r);
-          _pub('web', '/odom', o);
-          _alsoExt('/odom', o, from: c);
+          _relay('/odom', o, from: c);
         }
       }
     }
-    _pub('web', topic, text, from: c);
-    _pub('app', topic, text, from: c);
-    _alsoExt(topic, text, from: c);
+    _relay(topic, text, from: c);
     if (topic == '/config') {
       final cfg = frames.dataJson(frame);
       if (cfg.isEmpty) return;
@@ -725,13 +726,10 @@ class Hub {
     final text = frames.pub(topic, data);
     if (_robot[topic] == text) return;
     _robot[topic] = text;
-    for (final role in ['web', 'app', 'ext']) {
-      _pub(role, topic, text);
-    }
+    _relay(topic, text);
   }
 
   void _fromExt(Conn c, String topic, Map<String, dynamic> frame) {
-    if (!HubTables.publish['ext']!.contains(topic)) return; // not in ext's table
     if (topic == '/tools/list') {
       llm.tools.register(c, frame, c.send);
       return;
@@ -746,16 +744,15 @@ class Hub {
       return;
     }
     if (topic == '/speech_to_text') {
-      _extRecognized(frame);
+      _extRecognized(c, frame);
       return;
     }
     final text = jsonEncode(frame);
     if (controlTopics.contains(topic)) {
-      if (!isStop(frame) && _handOn(topic)) return; // a person is at the controls
       _otherDriver(topic);
-      _toDevices(frame, from: c);
-    } else if (HubTables.appTopics.contains(topic) || _extToApp.contains(topic)) {
-      _toApp(topic, text, from: c);
+      _command(frame, from: c);
+    } else {
+      _relay(topic, text, from: c);
     }
   }
 
@@ -776,19 +773,18 @@ class Hub {
     if (text == null) return;
     _heard(text, tell: () {
       final out = frames.pub('/speech_to_text', {'text': text});
-      _pub('web', '/speech_to_text', out);
-      _alsoExt('/speech_to_text', out);
+      _relay('/speech_to_text', out);
     });
   }
 
   /// An extension's `/speech_to_text`: with the id of a recording it was
   /// asked to recognise, the text also goes to the conversation host; without
   /// one it only tells what was heard.
-  void _extRecognized(Map<String, dynamic> frame) {
+  void _extRecognized(Conn c, Map<String, dynamic> frame) {
     final msg = frames.msgOf(frame);
     final id = frames.textOf(msg, 'id');
     final text = (frames.textOf(msg, 'text') ?? '').trim();
-    void tell() => _pub('web', '/speech_to_text', jsonEncode(frame));
+    void tell() => _relay('/speech_to_text', jsonEncode(frame), from: c);
     final asked = id != null && speech.takeAnswer(id);
     final error = frames.textOf(msg, 'error');
     if (asked && error != null) {
@@ -843,7 +839,7 @@ class Hub {
     return {
         'phone_app': count('app') > 0,
         'esp32': count('esp32') > 0,
-        'extensions': [for (final c in _byRole['ext']!) c.hello?.client ?? c.remote],
+        'extensions': [for (final c in _byRole['ext']!) c.hello?.client ?? c.path],
         'driven_from_browser': control.holder != null,
         if (count('esp32') > 0) ...{
           'parts': partsInWords(
@@ -912,10 +908,7 @@ class Hub {
   void _controlChanged({bool stop = true}) {
     if (stop) {
       final s = frames.stopFrame();
-      for (final d in _byRole['esp32']!.toList()) {
-        d.publish('/cmd_vel', s);
-      }
-      _pub('ext', '/cmd_vel', s);
+      _relay('/cmd_vel', s);
     }
     for (final w in _byRole['web']!) {
       w.send(control.notice(w));
@@ -929,7 +922,7 @@ class _HubToolHost implements ToolHost {
   final Hub hub;
 
   @override
-  void sendToApp(String frame) => hub._toApp((jsonDecode(frame) as Map)['topic'] as String, frame);
+  void sendToApp(String frame) => hub._relay((jsonDecode(frame) as Map)['topic'] as String, frame);
 
   @override
   bool get appConnected => hub.count('app') > 0;
@@ -941,7 +934,7 @@ class _HubToolHost implements ToolHost {
   Future<Map<String, dynamic>> status() => hub.robotStatus();
 
   @override
-  void sendToEsp32(String frame) => hub._toDevices((jsonDecode(frame) as Map).cast<String, dynamic>());
+  void sendToEsp32(String frame) => hub._command((jsonDecode(frame) as Map).cast<String, dynamic>());
 
   @override
   bool get esp32Connected => hub.count('esp32') > 0;
