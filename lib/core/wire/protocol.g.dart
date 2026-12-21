@@ -2,10 +2,11 @@
 
 /// smabo-app's side of the protocol (see ros_compat.dart).
 class ProtocolTables {
-  static const version = 4;
-  static const sourcePrefix = '/app';
+  static const version = 5;
+  /// The WebSocket path the app connects to: the server knows the role from it.
+  static const endpoint = '/app';
 
-  /// Canonical topics the app publishes (sent as `/app<topic>`), with types.
+  /// Topics the app publishes, with types.
   static const publish = <String, String>{
     '/imu/data': 'sensor_msgs/msg/Imu',
     '/gps/fix': 'sensor_msgs/msg/NavSatFix',

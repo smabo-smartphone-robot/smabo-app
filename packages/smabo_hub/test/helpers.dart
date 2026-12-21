@@ -16,7 +16,8 @@ class TestWs {
   final closed = Completer<void>();
   late final StreamSubscription _sub;
 
-  static Future<TestWs> connect(int port) async => TestWs._(await WebSocket.connect('ws://127.0.0.1:$port/'));
+  static Future<TestWs> connect(int port, String role) async =>
+      TestWs._(await WebSocket.connect('ws://127.0.0.1:$port/$role'));
 
   void send(Map<String, dynamic> frame) => ws.add(jsonEncode(frame));
 
@@ -48,28 +49,38 @@ Future<Hub> startHub({WebFiles? web}) async {
   return hub;
 }
 
+/// Connects as [role] and asks for every topic the role may read.
+Future<TestWs> join(Hub hub, String role) async {
+  final c = await TestWs.connect(hub.port, role);
+  for (final t in HubTables.subscribe[role]!) {
+    c.send({'op': 'subscribe', 'topic': t});
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 20)); // the hub has taken them
+  return c;
+}
+
 Future<TestWs> esp32(Hub hub) async {
-  final c = await TestWs.connect(hub.port);
-  c.send({'op': 'advertise', 'topic': '/esp32/wheel_vels', 'type': 'smabo_interfaces/msg/WheelVels'});
+  final c = await join(hub, 'esp32');
+  c.send({'op': 'advertise', 'topic': '/wheel_vels', 'type': 'smabo_interfaces/msg/WheelVels'});
   c.send({'op': 'subscribe', 'topic': '/cmd_vel', 'type': 'geometry_msgs/msg/Twist'});
   return c;
 }
 
 Future<TestWs> web(Hub hub) async {
-  final c = await TestWs.connect(hub.port);
-  c.send({'op': 'advertise', 'topic': '/web/cmd_vel', 'type': 'geometry_msgs/msg/Twist'});
+  final c = await join(hub, 'web');
+  c.send({'op': 'advertise', 'topic': '/cmd_vel', 'type': 'geometry_msgs/msg/Twist'});
   return c;
 }
 
 Future<TestWs> app(Hub hub) async {
-  final c = await TestWs.connect(hub.port);
+  final c = await join(hub, 'app');
   c.send({'op': 'subscribe', 'topic': '/robot_face/expression', 'type': 'std_msgs/msg/String'});
   return c;
 }
 
 Future<TestWs> ext(Hub hub) async {
-  final c = await TestWs.connect(hub.port);
-  c.send({'op': 'advertise', 'topic': '/ext/vision/detections', 'type': 'vision_msgs/msg/Detection2DArray'});
+  final c = await join(hub, 'ext');
+  c.send({'op': 'advertise', 'topic': '/vision/detections', 'type': 'vision_msgs/msg/Detection2DArray'});
   return c;
 }
 

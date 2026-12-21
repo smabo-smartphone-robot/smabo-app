@@ -35,7 +35,7 @@ Map<String, dynamic> odomAt(double x, double y, double yaw) => {
 /// `/mobile_robot_info` and where it is on `/odom`, and goes sideways down the y axis.
 class OwnBase {
   OwnBase(this.c, {this.reports = true}) {
-    c.send(pub('/esp32/mobile_robot_info', {'enabled': true, 'measured': true, 'max_linear': 0.1, 'max_angular': 0.8}));
+    c.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true, 'max_linear': 0.1, 'max_angular': 0.8}));
     _timer = Timer.periodic(const Duration(milliseconds: 20), (_) {
       for (final f in c.inbox.where((f) => f['topic'] == '/cmd_vel')) {
         v = ((f['msg']['linear'] as Map)['x'] as num).toDouble();
@@ -46,7 +46,7 @@ class OwnBase {
       yaw += w * 0.02;
       x += v * 0.02 * math.cos(yaw);
       y += v * 0.02 * math.sin(yaw);
-      if (reports) c.send(pub('/esp32/odom', odomAt(x, y, yaw)));
+      if (reports) c.send(pub('/odom', odomAt(x, y, yaw)));
     });
   }
   final TestWs c;
@@ -90,12 +90,12 @@ void main() {
       await w.drain();
       a.inbox.clear();
       x.inbox.clear();
-      e.send(pub('/esp32/config', {'data': jsonEncode(esp32Config())}));
-      e.send(pub('/esp32/config', {'data': jsonEncode(esp32Config())}));
+      e.send(pub('/config', {'data': jsonEncode(esp32Config())}));
+      e.send(pub('/config', {'data': jsonEncode(esp32Config())}));
       expect(sent('/mobile_robot_info', await w.drain()), hasLength(1));
       expect(sent('/mobile_robot_info', x.inbox), hasLength(1));
       expect(sent('/mobile_robot_info', a.inbox), isEmpty);
-      e.send(pub('/esp32/config', {'data': jsonEncode(esp32Config(separation: 0.16))}));
+      e.send(pub('/config', {'data': jsonEncode(esp32Config(separation: 0.16))}));
       expect(sent('/mobile_robot_info', await w.drain()).single['wheel_separation'], 0.16);
       final joined = await ext(hub);
       expect(sent('/mobile_robot_info', await joined.drain()), hasLength(1));
@@ -107,8 +107,8 @@ void main() {
     test('a base that tells its own position: passed on, and nothing is worked out from /wheel_vels', () async {
       final w = await web(hub), x = await ext(hub), e = await esp32(hub);
       await w.drain();
-      e.send(pub('/esp32/odom', odomAt(1.5, -2, 0.5)));
-      e.send(pub('/esp32/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      e.send(pub('/odom', odomAt(1.5, -2, 0.5)));
+      e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       final got = await w.drain();
       expect(topics(got).where((t) => t == '/odom'), hasLength(1));
       expect(got.firstWhere((f) => f['topic'] == '/odom')['msg'], odomAt(1.5, -2, 0.5));

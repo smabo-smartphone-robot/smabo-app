@@ -31,8 +31,8 @@ void main() {
     expect(m['position_covariance_type'], 1);
   });
 
-  test('handshake tables use canonical topics; publish is sent with /app', () {
-    expect(RosProtocol.sourcePrefix, '/app');
+  test('the app connects to /app; its tables are plain topic names', () {
+    expect(RosProtocol.endpoint, '/app');
     for (final t in [
       ...RosProtocol.publish.keys,
       ...RosProtocol.subscribe.keys,

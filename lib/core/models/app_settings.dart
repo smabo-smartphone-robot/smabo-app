@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../wire/ros_compat.dart';
 import 'face_config.dart';
 import 'face_expression.dart';
 
@@ -126,7 +127,7 @@ class AppSettings {
   /// simulator on a Mac whose :9090 is taken).
   static const hubPort = int.fromEnvironment('SMABO_HUB_PORT', defaultValue: 9090);
 
-  String get serverUrl => 'ws://127.0.0.1:$hubPort';
+  String get serverUrl => 'ws://127.0.0.1:$hubPort${RosProtocol.endpoint}';
 
   AppSettings copy() => AppSettings(
         sendText: sendText,

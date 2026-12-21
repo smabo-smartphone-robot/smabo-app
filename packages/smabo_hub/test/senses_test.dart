@@ -223,13 +223,13 @@ void main() {
 
     test('get_detections needs the camera permission and the image processing on', () async {
       final a = await app(hub);
-      a.send(pub('/app/vision/config', {'data': jsonEncode(vision('aruco', enabled: false))}));
+      a.send(pub('/vision/config', {'data': jsonEncode(vision('aruco', enabled: false))}));
       await a.drain();
       hub.llm.tools.permissions.allowCamera = true;
       expect(await names(), isNot(contains(SenseTools.findings)));
       expect((await call(SenseTools.findings)).reason, ToolReason.visionOff);
-      a.send(pub('/app/vision/config', {'data': jsonEncode(vision('aruco'))}));
-      a.send(pub('/app/vision/detections', found([det('5', 320, 240, 50, 50)])));
+      a.send(pub('/vision/config', {'data': jsonEncode(vision('aruco'))}));
+      a.send(pub('/vision/detections', found([det('5', 320, 240, 50, 50)])));
       await a.drain();
       expect(await names(), contains(SenseTools.findings));
       expect((await call(SenseTools.findings)).text, contains('"marker_id":"5"'));
@@ -246,11 +246,11 @@ void main() {
 
     test('get_posture is free to read, get_location needs its own permission', () async {
       final a = await app(hub);
-      a.send(pub('/app/imu/data', {
+      a.send(pub('/imu/data', {
         'linear_acceleration': {'x': 0, 'y': 9.8, 'z': 0},
         'angular_velocity': {'x': 0, 'y': 0, 'z': 0},
       }));
-      a.send(pub('/app/gps/fix', {'latitude': 35.0, 'longitude': 135.0, 'status': {'status': 0}}));
+      a.send(pub('/gps/fix', {'latitude': 35.0, 'longitude': 135.0, 'status': {'status': 0}}));
       await a.drain();
       expect(await names(), allOf(contains(SenseTools.posture), isNot(contains(SenseTools.location))));
       expect((await call(SenseTools.posture)).text, contains('"upper_edge":"top"'));
@@ -268,7 +268,7 @@ void main() {
     test('get_distances while a device with a LiDAR is connected, also over MCP', () async {
       expect(await names(), isNot(contains(SenseTools.distances)));
       final e = await esp32(hub);
-      e.send(pub('/esp32/scan', scan((_) => 2)));
+      e.send(pub('/scan', scan((_) => 2)));
       await e.drain();
       expect(await names(), contains(SenseTools.distances)); // moving is not allowed: reading is
       final prompt = hub.llm.config.promptFor(await hub.llm.tools.list());

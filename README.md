@@ -97,10 +97,10 @@ flowchart LR
 
 ### 通信プロトコル
 
-アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
-ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホのアドレス（`smabo-app.local:9090` など）でつなぎます。
+アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090/app`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
+ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホのアドレスと自分の役割のパスでつなぎます（`ws://smabo-app.local:9090/esp32`・`/web`・`/ext`）。
 
-送信するトピックには送信元 prefix `/app` が付きます（サーバーが剥がして再配信）。
+サーバーは、つないだパスで送り手を見分けます。トピック名は、送るときも受け取るときも同じです。
 
 - 送信: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
 - 受信: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`
@@ -118,8 +118,8 @@ sequenceDiagram
   C->>S: advertise（送るトピック）・subscribe（受けるトピック）
   C->>S: /hello（プロトコル番号）
   S-->>C: /server/info
-  C->>S: publish /app/imu/data など（送信元 prefix 付き）
-  S->>O: prefix を外した /imu/data を、subscribe している相手へ
+  C->>S: publish /imu/data など
+  S->>O: /imu/data を、送り手の役割で決まった相手へ
 ```
 
 
@@ -131,8 +131,8 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 |---|---|
 | `GET /config` | 設定全体（JSON） |
 | `POST /config` | 一部だけの JSON を送ると、その項目だけ変える。返事は `{"ok": true, "ignored": [...]}`（知らない項目・読み取り専用の項目・型の違う値は無視して返す） |
-| `/app/phone/config_url` | `http://<スマホのIP>:8081`。接続時と 5 秒ごと |
-| `/app/phone/config` | 設定全体（JSON 文字列）。接続時と、変わるたび（アプリの設定画面で変えても、REST で変えても） |
+| `/phone/config_url` | `http://<スマホのIP>:8081`。接続時と 5 秒ごと |
+| `/phone/config` | 設定全体（JSON 文字列）。接続時と、変わるたび（アプリの設定画面で変えても、REST で変えても） |
 
 ```json
 {
@@ -268,9 +268,9 @@ Claude Desktop・claude.ai のカスタムコネクタは Anthropic のクラウ
 
 - smabo-web: 「LLM」タブ
 - HTTP: `POST /llm/chat` に `{"text": "…", "speak": true}`（`speak` を false にすると読み上げない）。答え `{"input", "via", "text", "ok", "error"?}` が返ります
-- 機能拡張（smabo-ros など）: `/ext/llm/prompt` に `id` と `text`（`text` だけでもよい）を送り、答えを `/llm/response` で、同じ `id` で受け取ります。同じ `id` をもう一度送っても 2 回は処理せず、同じ答えを送ります（答えてから 60 秒まで）。もう一度頼むときは新しい `id` にします
+- 機能拡張（smabo-ros など）: `/llm/prompt` に `id` と `text`（`text` だけでもよい）を送り、答えを `/llm/response` で、同じ `id` で受け取ります。同じ `id` をもう一度送っても 2 回は処理せず、同じ答えを送ります（答えてから 60 秒まで）。もう一度頼むときは新しい `id` にします
 
-**機能拡張のツール**: スマホの外のプログラム（smabo-ros など）は、`/ext/tools/list` にツールの一覧（`smabo_interfaces/ToolList`。中身は MCP のツールの定義と同じ）を送って、ツールを足せます。結果は `/tools/status` に、一覧に付けた `id` と一緒に届きます。呼ばれると `/tools/call` が届くので、同じ id で `/ext/tools/result` に結果を返します。切れると、そのツールは消えます。途中でやめるときは `/tools/cancel` が届きます。くわしくは smabo-protocol の README を見てください。
+**機能拡張のツール**: スマホの外のプログラム（smabo-ros など）は、`/tools/list` にツールの一覧（`smabo_interfaces/ToolList`。中身は MCP のツールの定義と同じ）を送って、ツールを足せます。結果は `/tools/status` に、一覧に付けた `id` と一緒に届きます。呼ばれると `/tools/call` が届くので、同じ id で `/tools/result` に結果を返します。切れると、そのツールは消えます。途中でやめるときは `/tools/cancel` が届きます。くわしくは smabo-protocol の README を見てください。
 
 PC でハブを動かすときは、`--llm-config <ファイル>` で設定を保存する場所を指定します（持ち主だけが読める権限で作ります）。
 

@@ -97,7 +97,7 @@ void main() {
       await w.drain();
       a.inbox.clear();
       x.inbox.clear();
-      void config(Map c) => e.send(pub('/esp32/config', {'data': jsonEncode(c)}));
+      void config(Map c) => e.send(pub('/config', {'data': jsonEncode(c)}));
       config(esp32Config());
       config(esp32Config()); // the same: not sent again
       expect(lists(await w.drain()), hasLength(1));
@@ -118,9 +118,9 @@ void main() {
     test('a device\'s own list and the ESP32\'s settings make one list', () async {
       final w = await web(hub), arm = await esp32(hub), e = await esp32(hub);
       await w.drain();
-      arm.send(pub('/esp32/joint_info', own));
+      arm.send(pub('/joint_info', own));
       expect((lists(await w.drain()).single['joints'] as List).first['name'], 'j1');
-      e.send(pub('/esp32/config', {'data': jsonEncode(esp32Config())}));
+      e.send(pub('/config', {'data': jsonEncode(esp32Config())}));
       expect((lists(await w.drain()).single['joints'] as List).map((j) => j['name']), containsAll(['j1', 'neck']));
       expect(hub.llm.tools.motion.servoAngles.keys, containsAll(['j1', 'neck']));
     });
@@ -128,8 +128,8 @@ void main() {
     test('a joint that says where it is: the tool tells where it got to', () async {
       hub.llm.tools.permissions.allowMotion = true;
       final arm = await esp32(hub);
-      arm.send(pub('/esp32/joint_info', own));
-      arm.send(pub('/esp32/joint_states', {'name': ['j1'], 'position': [0.0]}));
+      arm.send(pub('/joint_info', own));
+      arm.send(pub('/joint_states', {'name': ['j1'], 'position': [0.0]}));
       await arm.drain();
       Future<ToolResult> move() => hub.llm.tools.call('move_servo', {'joint': 'j1', 'angle_deg': 6}, caller: 'test');
 
@@ -138,7 +138,7 @@ void main() {
       expect(stuck.content, contains('j1 is at 0 degrees'));
 
       final going = move();
-      arm.send(pub('/esp32/joint_states', {'name': ['j1'], 'position': [0.1]}));
+      arm.send(pub('/joint_states', {'name': ['j1'], 'position': [0.1]}));
       final there = await going;
       expect((there.ok, there.content), (true, 'j1 is at 6 degrees'));
     });

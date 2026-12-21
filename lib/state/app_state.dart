@@ -304,10 +304,9 @@ class AppState extends ChangeNotifier {
   }
 
   // --------------------------------------------------------------- routing
-  /// Publish with the `/app` source prefix; the server strips it and delivers
-  /// the canonical topic name.
+  /// Publish to the server, which delivers it by the app's role.
   void _publishToServer(String topic, Map<String, dynamic> msg) {
-    connections.server.publish('${RosProtocol.sourcePrefix}$topic', msg);
+    connections.server.publish(topic, msg);
   }
 
   /// On every (re)connect: advertise what we publish, subscribe to what we read
@@ -315,7 +314,7 @@ class AppState extends ChangeNotifier {
   void _serverHandshake() {
     final server = connections.server;
     RosProtocol.publish.forEach(
-        (topic, type) => server.advertise('${RosProtocol.sourcePrefix}$topic', type));
+        (topic, type) => server.advertise(topic, type));
     RosProtocol.subscribe.forEach(server.subscribe);
     _publishToServer(RosTopics.hello, RosProtocol.helloMsg());
     vision.announceConfig();

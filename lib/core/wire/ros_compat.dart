@@ -64,19 +64,20 @@ class RosTopics {
 
 /// What the app exchanges with the server, and how it introduces itself.
 ///
-/// The server (smabo_hub, inside this app) serves `ws://<server>:9090/` with
-/// a rosbridge handshake: on connect the app advertises what it
-/// publishes and subscribes to what it reads, then publishes with the `/app`
-/// source prefix (the server strips it). The tables are generated from
-/// smabo-protocol (protocol.g.dart).
+/// The app connects to the server (smabo_hub, inside this app) at
+/// `ws://<server>:9090/app`: the path tells the server who it is. On connect
+/// it advertises what it publishes and subscribes to what it reads (a
+/// rosbridge handshake). The tables are generated from smabo-protocol
+/// (protocol.g.dart).
 class RosProtocol {
-  static const sourcePrefix = ProtocolTables.sourcePrefix;
+  /// The WebSocket path of the app's role.
+  static const endpoint = ProtocolTables.endpoint;
 
   /// smabo-app's protocol number for these tables; sent on [RosTopics.hello]
   /// and compared with the server's [RosTopics.serverInfo].
   static const version = ProtocolTables.version;
 
-  /// Canonical topics the app publishes (sent as `/app<topic>`), with types.
+  /// Topics the app publishes, with types.
   static const publish = ProtocolTables.publish;
 
   /// Canonical topics the app reads, with types.

@@ -38,7 +38,7 @@ class FakeRobot {
       final v = follows ? _v : 0.0, w = follows ? _w : 0.0;
       forward += v * 0.025;
       turned += w * 0.025;
-      c.send(pub('/esp32/wheel_vels', {'left': v - w * 0.065, 'right': v + w * 0.065, 'dt': 0.025}));
+      c.send(pub('/wheel_vels', {'left': v - w * 0.065, 'right': v + w * 0.065, 'dt': 0.025}));
     });
   }
   final TestWs c;
@@ -57,7 +57,7 @@ class FakeRobot {
 
 Future<FakeRobot> robot(Hub hub, {Map<String, dynamic>? cfg, bool follows = true}) async {
   final c = await esp32(hub);
-  c.send(pub('/esp32/config', {'data': jsonEncode(cfg ?? config())}));
+  c.send(pub('/config', {'data': jsonEncode(cfg ?? config())}));
   for (var i = 0; i < 100 && hub.llm.tools.motion.driveMode == null; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
@@ -183,7 +183,7 @@ void main() {
       final w = await web(hub);
       final going = call('move', {'distance_m': 1});
       await until(() => r.sent.isNotEmpty);
-      w.send(pub('/web/cmd_vel', twist));
+      w.send(pub('/cmd_vel', twist));
       final res = await going;
       expect(res.reason, ToolReason.drivenFromBrowser);
       expect(res.text, contains('moved'));
@@ -197,7 +197,7 @@ void main() {
       final w = await web(hub);
       final going = call('move', {'distance_m': 1});
       await until(() => r.sent.isNotEmpty);
-      w.send(pub('/web/cmd_vel', {'linear': {'x': 0}, 'angular': {'z': 0}}));
+      w.send(pub('/cmd_vel', {'linear': {'x': 0}, 'angular': {'z': 0}}));
       expect((await going).reason, ToolReason.stopped);
       await until(() => r.still);
       expect(hub.control.holder, isNull);
@@ -210,7 +210,7 @@ void main() {
       final e = await ext(hub);
       var going = call('move', {'distance_m': 1});
       await until(() => r.sent.isNotEmpty);
-      e.send(pub('/ext/cmd_vel', twist));
+      e.send(pub('/cmd_vel', twist));
       expect((await going).reason, ToolReason.otherDriver);
       await e.close();
 
@@ -264,7 +264,7 @@ void main() {
   group('extensions', () {
     test('a moving tool runs one at a time, and stop sends /tools/cancel', () async {
       final e = await ext(hub);
-      e.send(pub('/ext/tools/list', {'tools': [
+      e.send(pub('/tools/list', {'tools': [
           {'name': 'go_to', 'description': 'd', 'moves': true},
         ]}));
       await until(() => e.inbox.any((f) => f['topic'] == '/tools/status'));
@@ -344,7 +344,7 @@ void main() {
         final i = a.inbox.indexWhere((f) => f['topic'] == '/camera/snapshot');
         if (i < 0) return;
         final id = data(a.inbox.removeAt(i))['id'];
-        a.send(pub('/app/camera/snapshot/result', {'id': id, 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'QUJD'}));
+        a.send(pub('/camera/snapshot/result', {'id': id, 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'QUJD'}));
       });
       return a;
     }
@@ -404,8 +404,8 @@ void main() {
     expect(parts['servo_driver'], startsWith('unknown'));
     expect(parts['lidar'], startsWith('nothing comes'));
     expect(parts['encoder_left'], contains('has not counted'));
-    r.c.send(pub('/esp32/scan', {'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0]}));
-    r.c.send(pub('/esp32/wheel_vels', {'left': 0, 'right': 0.05, 'dt': 0.1}));
+    r.c.send(pub('/scan', {'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0]}));
+    r.c.send(pub('/wheel_vels', {'left': 0, 'right': 0.05, 'dt': 0.1}));
     await until(() => hub.llm.tools.senses.scanning);
     await Future<void>.delayed(const Duration(milliseconds: 30));
     parts = (await status())['parts'] as Map;
@@ -413,7 +413,7 @@ void main() {
     expect(parts['encoder_left'], contains('has not counted'));
     expect(parts['encoder_right'], 'counting');
     // its settings say the LiDAR is off; turned on again, nothing has come yet
-    r.c.send(pub('/esp32/config', {'data': jsonEncode({'modes': {'encoder_drive': false, 'lidar': false}})}));
+    r.c.send(pub('/config', {'data': jsonEncode({'modes': {'encoder_drive': false, 'lidar': false}})}));
     await until(() => hub.llm.tools.motion.driveMode == 'off');
     parts = (await status())['parts'] as Map;
     expect((parts['encoder_left'], parts['encoder_right']), ('off', 'off'));
@@ -448,7 +448,7 @@ void main() {
     });
     final r = await robot(hub);
     Future<Map> status() async => jsonDecode((await call('get_status')).text) as Map;
-    r.c.send(pub('/esp32/config_url', {'data': 'http://127.0.0.1:${http.port}'}));
+    r.c.send(pub('/config_url', {'data': 'http://127.0.0.1:${http.port}'}));
     await until(() => hub.deviceUrl('esp32') != null);
     final s = await status();
     expect(s['parts']['servo_driver'], 'answers');

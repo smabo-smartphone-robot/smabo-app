@@ -11,8 +11,9 @@ import '../core/models/app_settings.dart';
 
 /// The smabo hub running inside the app (packages/smabo_hub).
 ///
-/// The ESP32 and browsers connect to `ws://<phone>:9090/`; the app itself
-/// connects to it over 127.0.0.1 like any other client. It also serves
+/// The ESP32 and browsers connect to `ws://<phone>:9090/esp32` and
+/// `ws://<phone>:9090/web`; the app itself connects to `/app` over 127.0.0.1
+/// like any other client. It also serves
 /// smabo-web (assets/web/smabo-web.zip, see tools/fetch_web.sh) on the same
 /// port, so a browser only needs `http://<phone>:9090/`.
 class HubService {
