@@ -16,8 +16,8 @@ class TestWs {
   final closed = Completer<void>();
   late final StreamSubscription _sub;
 
-  static Future<TestWs> connect(int port, String role) async =>
-      TestWs._(await WebSocket.connect('ws://127.0.0.1:$port/$role'));
+  static Future<TestWs> connect(int port) async =>
+      TestWs._(await WebSocket.connect('ws://127.0.0.1:$port'));
 
   void send(Map<String, dynamic> frame) => ws.add(jsonEncode(frame));
 
@@ -49,52 +49,78 @@ Future<Hub> startHub({WebFiles? web}) async {
   return hub;
 }
 
-/// Connects to the path [role] (a role, or a program's name) and asks
-/// for every topic the role reads; a program outside, for all but /ping.
-Future<TestWs> join(Hub hub, String role) async {
-  final c = await TestWs.connect(hub.port, role);
-  final all = {for (final r in HubTables.publish.values) ...r, ...HubTables.serverOnly, '/odom'}..remove('/ping');
-  for (final t in HubTables.subscribe[role] ?? all) {
+/// The topics each kind of test client reads.
+const reads = {
+  'web': {
+    '/odom', '/wheel_vels', '/scan', '/range', '/pong', '/speech_to_text', '/imu/data', '/gps/fix', '/vision/config', //
+    '/vision/detections', '/vision/markers', '/webrtc/preview/offer', '/config', '/joint_info', '/mobile_robot_info',
+    '/sensor_info', '/phone/config', '/speech/say/result', '/robot_face/expression/result', '/server/info',
+    '/server/clients', '/llm/response',
+  },
+  'app': {
+    '/robot_face/expression', '/robot_face/look_at', '/speech/say', '/camera/snapshot', '/webrtc/answer', //
+    '/webrtc/preview', '/webrtc/preview/answer', '/webrtc/preview/ice_candidate', '/vision/config/set',
+    '/joint_states', '/joint_info', '/server/info', '/server/clients',
+  },
+  'esp32': {'/cmd_vel', '/joint_trajectory', '/ping', '/server/info'},
+  'ros': {
+    '/cmd_vel', '/joint_trajectory', '/robot_face/expression', '/robot_face/look_at', '/speech/say', '/odom', //
+    '/wheel_vels', '/joint_states', '/joint_info', '/mobile_robot_info', '/sensor_info', '/scan', '/range', '/config',
+    '/imu/data', '/gps/fix', '/speech_to_text', '/vision/detections', '/vision/markers', '/speech/audio',
+    '/webrtc/offer', '/webrtc/ice_candidate', '/speech/say/result', '/robot_face/expression/result', '/phone/config',
+    '/vision/config', '/server/info', '/tools/call', '/tools/cancel', '/tools/status', '/llm/response',
+  },
+};
+
+/// Connects and asks for [topics].
+Future<TestWs> join(Hub hub, Iterable<String> topics) async {
+  final c = await TestWs.connect(hub.port);
+  for (final t in topics) {
     c.send({'op': 'subscribe', 'topic': t});
   }
   await Future<void>.delayed(const Duration(milliseconds: 20)); // the hub has taken them
   return c;
 }
 
-Future<TestWs> esp32(Hub hub) async {
-  final c = await join(hub, 'esp32');
-  c.send({'op': 'advertise', 'topic': '/wheel_vels', 'type': 'smabo_interfaces/msg/WheelVels'});
-  c.send({'op': 'subscribe', 'topic': '/cmd_vel', 'type': 'geometry_msgs/msg/Twist'});
-  return c;
-}
+/// One that takes the commands of the motors. It is no device until it says what it is (esp32_info.dart).
+Future<TestWs> esp32(Hub hub) => join(hub, reads['esp32']!);
 
+/// An operating screen.
 Future<TestWs> web(Hub hub) async {
-  final c = await join(hub, 'web');
-  c.send({'op': 'advertise', 'topic': '/cmd_vel', 'type': 'geometry_msgs/msg/Twist'});
+  final c = await join(hub, reads['web']!);
+  c.send({'op': 'control', 'action': 'join'});
   return c;
 }
 
+/// The phone: it answers commands, and hears.
 Future<TestWs> app(Hub hub) async {
-  final c = await join(hub, 'app');
-  c.send({'op': 'subscribe', 'topic': '/robot_face/expression', 'type': 'std_msgs/msg/String'});
+  final c = await join(hub, reads['app']!);
+  for (final t in ['/speech/say/result', '/robot_face/expression/result', '/camera/snapshot/result', '/speech/audio']) {
+    c.send({'op': 'advertise', 'topic': t});
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 20));
   return c;
 }
 
-Future<TestWs> ext(Hub hub) async {
-  final c = await join(hub, 'ros');
-  c.send({'op': 'advertise', 'topic': '/vision/detections', 'type': 'vision_msgs/msg/Detection2DArray'});
-  return c;
-}
+/// A program on a PC, e.g. smabo-ros.
+Future<TestWs> ext(Hub hub) => join(hub, reads['ros']!);
+
+/// What a client says of itself.
+Map<String, dynamic> hello(String name, {int port = 0}) =>
+    pub('/hello', {'protocol': HubTables.version, 'client': name, 'version': '1.0', if (port > 0) 'http_port': port});
 
 Map<String, dynamic> pub(String topic, Object msg) => {'op': 'publish', 'topic': topic, 'msg': msg};
 
+/// The topics among [frames], without who is connected.
 List<String> topics(List<Map<String, dynamic>> frames) =>
-    [for (final f in frames) if (f['op'] == 'publish') f['topic'] as String];
-
-List<Map<String, dynamic>> info(List<Map<String, dynamic>> frames) => [
+    [
       for (final f in frames)
-        if (f['topic'] == '/server/info') (f['msg'] as Map).cast<String, dynamic>()
+        if (f['op'] == 'publish' && !const {'/server/info', '/server/clients'}.contains(f['topic'])) f['topic'] as String
     ];
+
+/// The last `/server/clients` among [frames].
+List<Map> clients(List<Map<String, dynamic>> frames) =>
+    ((frames.lastWhere((f) => f['topic'] == '/server/clients')['msg'] as Map)['clients'] as List).cast<Map>();
 
 const twist = {
   'linear': {'x': 0.2, 'y': 0, 'z': 0},

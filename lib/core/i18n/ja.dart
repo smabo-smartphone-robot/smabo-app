@@ -35,8 +35,6 @@ const ja = <String, String>{
   "Frames per second the phone processes (smabo-app takes at most 10). Higher is smoother for gaze / servo / drive following, but uses more of the phone's CPU.":
       'スマホが 1 秒に処理するフレーム数（smabo-app は最大 10）。高いほど視線・サーボ・走行の追従がなめらかになりますが、スマホの CPU を多く使います。',
 
-  'Extension (smabo-ros etc.)': '外部端末（smabo-ros など）',
-  'Extension': '外部端末',
   'connected': 'つながっている',
   'not connected': 'つながっていない',
   'no answer': '応答なし',

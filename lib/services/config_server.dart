@@ -31,7 +31,7 @@ abstract class FaceApi {
 /// `{"ok": true, "ignored": [...]}`.
 ///
 /// A page served on the local network may call it straight from the browser, as
-/// well as through the hub's `/devices/app/...` relay; other sites' pages may not
+/// well as through the hub's `/devices/smabo-app/...` relay; other sites' pages may not
 /// (smabo_hub's `admit`).
 ///
 /// Face expressions, when [face] is given:

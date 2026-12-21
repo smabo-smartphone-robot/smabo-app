@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -73,9 +72,6 @@ class AppState extends ChangeNotifier {
   /// The phone's REST settings API (`GET/POST /config` on port 8081).
   late final ConfigServer configServer;
 
-  // Announcing it: see app_state_config.dart.
-  String? _configUrl;
-  Timer? _configUrlTimer;
   int _configBatch = 0;
 
   AppSettings settings = AppSettings();
@@ -304,7 +300,7 @@ class AppState extends ChangeNotifier {
   }
 
   // --------------------------------------------------------------- routing
-  /// Publish to the server, which delivers it by the app's role.
+  /// Publish to the server, which hands it to whoever reads the topic.
   void _publishToServer(String topic, Map<String, dynamic> msg) {
     connections.server.publish(topic, msg);
   }
@@ -316,7 +312,7 @@ class AppState extends ChangeNotifier {
     RosProtocol.publish.forEach(
         (topic, type) => server.advertise(topic, type));
     RosProtocol.subscribe.forEach(server.subscribe);
-    _publishToServer(RosTopics.hello, RosProtocol.helloMsg());
+    _sayHello();
     vision.announceConfig();
   }
 
@@ -333,7 +329,7 @@ class AppState extends ChangeNotifier {
         final goal = CommandGoal.parse(m.msg);
         if (goal != null) _sayWithResult(goal.text('text'), goal.id);
         break;
-      case '/vision/config':
+      case '/vision/config/set':
         vision.handleConfig(m.msg);
         break;
       case '/joint_info':
@@ -363,13 +359,17 @@ class AppState extends ChangeNotifier {
         webrtc.handleWebIce(m.msg);
         break;
       case RosTopics.serverInfo:
-        _setExtensionConnected(RosProtocol.serverInfoExtension(m.msg));
         final warning = RosProtocol.serverInfoWarning(m.msg);
         if (warning != _protocolWarning) {
           _protocolWarning = warning;
           if (warning != null) _addLog('⚠️ $warning');
           notifyListeners();
         }
+        break;
+      case RosTopics.serverClients:
+        _setReaders(
+            video: RosProtocol.readerOf('/webrtc/offer', m.msg),
+            audio: RosProtocol.readerOf(RosTopics.speechAudio, m.msg) != null);
         break;
       default:
         break;
@@ -473,18 +473,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Whether a program outside the phone (an extension, e.g. smabo-ros) is
-  /// connected (from `/server/info`).
-  bool _extConnected = false;
-  bool get extensionConnected => _extConnected;
+  /// Who outside reads the camera's video, and whether anyone reads the recorded
+  /// speech (from `/server/clients`).
+  String? _videoReader;
+  bool _audioRead = false;
 
-  void _setExtensionConnected(bool on) {
-    if (on == _extConnected) return;
-    _extConnected = on;
-    _addLog(on ? '🧩 Extension connected' : '🧩 Extension disconnected');
-    _applyCameraRoute();
-    _applySpeechRoute();
-    notifyListeners();
+  void _setReaders({String? video, bool audio = false}) {
+    if (video != _videoReader) {
+      _videoReader = video;
+      _applyCameraRoute();
+    }
+    if (audio != _audioRead) {
+      _audioRead = audio;
+      _applySpeechRoute();
+    }
   }
 
   /// Whether speech is recognised here or recorded ([speechRoute]), from where
@@ -493,7 +495,7 @@ class AppState extends ChangeNotifier {
   void _applySpeechRoute() {
     final r = speechRoute(
         source: hub.speechSource,
-        extension: _extConnected,
+        extension: _audioRead,
         sendAudio: settings.sendAudio,
         canRecognizeRecording: speech.canRecognizeRecording);
     speech.recordAudio = r.record;
@@ -503,11 +505,11 @@ class AppState extends ChangeNotifier {
 
   /// The video goes outside only when chosen (and something is there).
   void _applyCameraRoute() {
-    webrtc.setExtensionConnected(settings.sendVideo && _extConnected);
+    webrtc.setVideoReader(settings.sendVideo ? _videoReader : null);
     _applyWithheld();
   }
 
-  void _applyWithheld() => hub.extWithheld = {
+  void _applyWithheld() => hub.withheld = {
         if (!settings.sendText) '/speech_to_text',
         if (!settings.sendAudio && hub.speechSource != 'extension') '/speech/audio',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
@@ -566,7 +568,7 @@ class AppState extends ChangeNotifier {
   /// sample rate / channels), so no extra fields are needed.
   void _onSpeechAudio(String base64Wav) {
     _addLog('🎤 Sending recorded audio (${base64Wav.length} B)');
-    _publishToServer(RosTopics.speechAudio, {'data': base64Wav});
+    _publishToServer(RosTopics.speechAudio, {'data': base64Wav, 'language': settings.sttLocaleId});
   }
 
   bool get llmEnabled => hub.llmEnabled;
@@ -717,13 +719,12 @@ class AppState extends ChangeNotifier {
         // internal, so nothing is shown. The status bar shows who is
         // connected to the hub instead.
         _serverHandshake();
-        _announceConfig();
-        // Reconnected: the extension's camera peer is offered again once
-        // /server/info says an extension is there.
+        _publishPhoneConfig();
+        // Reconnected: the video is offered again once /server/clients says
+        // who reads it.
       } else if (_prevServerStatus == WsStatus.connected &&
           (s == WsStatus.error || s == WsStatus.disconnected)) {
-        _configUrl = null; // the network may change before the next connect
-        _setExtensionConnected(false);
+        _setReaders();
       }
     }
     _prevServerStatus = s;
@@ -742,7 +743,6 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _chromeHideTimer?.cancel();
     _bubbleTimer?.cancel();
-    _configUrlTimer?.cancel();
     configServer.stop();
     for (final s in _subs) {
       s.cancel();

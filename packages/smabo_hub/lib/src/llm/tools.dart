@@ -114,7 +114,7 @@ class ToolReason {
   static const invalidArgs = 'invalid_args';
   static const movesNotAllowed = 'moving_tools_not_enabled';
   static const cameraNotAllowed = 'camera_not_allowed';
-  static const appNotConnected = 'app_not_connected';
+  static const nobodyThere = 'nothing_connected_can_do_it';
   static const extensionDisconnected = 'extension_disconnected';
   static const timeout = 'timeout';
   static const visionOff = 'image_processing_is_off';
@@ -127,7 +127,7 @@ class ToolReason {
   // moving tools
   static const drivenFromBrowser = 'driven_from_browser';
   static const alreadyMoving = 'already_moving';
-  static const esp32NotConnected = 'esp32_not_connected';
+  static const noRobot = 'robot_not_connected';
   static const driveOff = 'drive_is_off';
   static const servosOff = 'servos_are_off';
   static const stopped = 'stopped';
@@ -153,10 +153,10 @@ class ToolReason {
     locationNotAllowed: 'the settings do not allow tools to know where the robot is',
     nothingFromImu: 'nothing usable has come from the phone\'s motion sensor lately; it may be turned off on the phone',
     nothingFromGps: 'the phone has not told its position lately; the GPS may be turned off on the phone, or it is indoors',
-    appNotConnected: 'the phone app is not connected',
+    nobodyThere: 'what does this (the phone app) is not connected',
     drivenFromBrowser: 'someone is driving the robot from a browser',
     alreadyMoving: 'the robot is already moving',
-    esp32NotConnected: 'the device that drives the motors (the ESP32) is not connected',
+    noRobot: 'the device that drives the motors is not connected',
     driveOff: 'the drive is turned off in the settings',
     servosOff: 'the servos are turned off in the settings',
     stopped: 'a person asked the robot to stop; do not move again unless asked',
@@ -182,19 +182,20 @@ class ToolReason {
 
 /// What the tool layer needs from the hub.
 abstract class ToolHost {
-  /// Send a frame (canonical topic names) to smabo-app.
-  void sendToApp(String frame);
-  bool get appConnected;
+  /// Hand [frame], a publish of [topic], to whoever asked for it.
+  void send(String topic, String frame);
 
-  /// smabo-app's REST address (for the expression names), or null.
-  String? get appUrl;
+  /// Whether something connected takes [command] and answers it (on `<command>/result`).
+  bool answers(String command);
+
+  /// The REST address of what takes [command], or null.
+  String? urlOf(String command);
 
   /// A summary for `get_status`.
   Future<Map<String, dynamic>> status();
 
-  /// Send a frame (canonical topic names) to the ESP32.
-  void sendToEsp32(String frame);
-  bool get esp32Connected;
+  /// Something connected said it is the robot, or a part of it.
+  bool get robotConnected;
 
   /// Whether someone has control in a browser (control.dart).
   bool get drivenFromBrowser;
@@ -240,7 +241,7 @@ class ToolExecutor {
   final Obstacles obstacles = Obstacles();
 
   /// smabo's own moving tools.
-  late final Motion motion = Motion(send: host.sendToEsp32, obstacles: obstacles);
+  late final Motion motion = Motion(send: (frame) => host.send((jsonDecode(frame) as Map)['topic'] as String, frame), obstacles: obstacles);
 
   /// What the camera, the LiDAR and the phone's sensors tell.
   late final Senses senses = Senses(obstacles: obstacles);
@@ -303,9 +304,9 @@ class ToolExecutor {
 
   ToolDef _statusDef() => ToolDef(
         BuiltinTools.getStatus,
-        'Read the robot\'s state: which parts are connected (the phone app, the device that drives '
-            'the motors, programs outside such as smabo-ros), whether someone is driving it from a '
-            'browser, which parts answer (the servo driver, the LiDAR, the wheel encoders), the '
+        'Read the robot\'s state: what is connected (the phone app, the device that drives '
+            'the motors, other programs), whether someone is driving it from a '
+            'browser, which parts answer (the servo driver, the LiDAR and other distance sensors, the wheel encoders), the '
             'servos\' angles, and where odometry puts it.',
         {'type': 'object', 'properties': {}},
         {'smabo/moves': false, 'smabo/timeout_s': 5},
@@ -341,14 +342,14 @@ class ToolExecutor {
     final registered = [for (final r in _registered.values) r.$1];
     final moves = [
       if (permissions.allowMotion) ...[
-        if (host.esp32Connected) ...motion.usable,
+        if (host.robotConnected) ...motion.usable,
         for (final t in registered) if (t.moves) t,
       ]
     ];
     return [
       _sayDef(), _expressionDef(), _statusDef(), //
-      if (permissions.allowCamera && host.appConnected) _lookDef,
-      if (permissions.allowCamera && host.appConnected && senses.visionOn) Senses.detectionsDef,
+      if (permissions.allowCamera && host.answers('/camera/snapshot')) _lookDef,
+      if (permissions.allowCamera && senses.visionOn) Senses.detectionsDef,
       if (senses.hasScan || obstacles.hasRanges) Senses.distancesDef,
       if (senses.hasImu) Senses.postureDef,
       if (permissions.allowLocation && senses.hasFix) Senses.locationDef,
@@ -359,7 +360,7 @@ class ToolExecutor {
   }
 
   Future<void> _refreshExpressionNames() async {
-    final url = host.appUrl;
+    final url = host.urlOf('/robot_face/expression');
     if (url == null) return;
     try {
       final req = await _http.getUrl(Uri.parse('$url/face/expressions')).timeout(const Duration(seconds: 2));
@@ -409,7 +410,7 @@ class ToolExecutor {
       host.log('tool: $caller moves the robot: $name ${_short(jsonEncode(args))}');
       try {
         if (_registered.containsKey(name)) return await _extension(def, args);
-        if (!host.esp32Connected) return ToolResult.rejected(ToolReason.esp32NotConnected);
+        if (!host.robotConnected) return ToolResult.rejected(ToolReason.noRobot);
         final r = await motion.run(name, args);
         return args['photo'] == true && r.status != 'rejected' ? await _withPhoto(r) : r;
       } finally {
@@ -428,16 +429,13 @@ class ToolExecutor {
         return _command(def, '/camera/snapshot', const {});
       case SenseTools.findings:
         if (!permissions.allowCamera) return ToolResult.rejected(ToolReason.cameraNotAllowed);
-        if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
         return senses.detections();
       case SenseTools.distances:
         return senses.distances();
       case SenseTools.posture:
-        if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
         return senses.posture();
       case SenseTools.location:
         if (!permissions.allowLocation) return ToolResult.rejected(ToolReason.locationNotAllowed);
-        if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
         return senses.location();
       case BuiltinTools.say:
         return _command(def, '/speech/say', {'text': args['text']});
@@ -484,16 +482,16 @@ class ToolExecutor {
       e.value.cancel?.call(reason);
       _finish(e.key, ToolResult.aborted(reason));
     }
-    if (host.esp32Connected) host.sendToEsp32(frames.stopFrame());
+    if (host.robotConnected) host.send('/cmd_vel', frames.stopFrame());
   }
 
-  /// One of smabo-app's commands with a result (protocol.json `commands`).
+  /// A command with a result (protocol.json `commands`).
   Future<ToolResult> _command(ToolDef def, String topic, Map<String, dynamic> args) async {
-    if (!host.appConnected) return ToolResult.rejected(ToolReason.appNotConnected);
+    if (!host.answers(topic)) return ToolResult.rejected(ToolReason.nobodyThere);
     final id = 'hub-${++_seq}';
     final p = _Pending(def.name, null);
     _pending[id] = p;
-    host.sendToApp(frames.pub(topic, {'id': id, ...args}));
+    host.send(topic, frames.pub(topic, {'id': id, ...args}));
     return _wait(id, p, def.timeout);
   }
 
@@ -513,9 +511,9 @@ class ToolExecutor {
     if (p != null && !p.completer.isCompleted) p.completer.complete(r);
   }
 
-  /// A result topic from smabo-app (`/speech/say/result`, `/robot_face/expression/result`,
+  /// The result of a command (`/speech/say/result`, `/robot_face/expression/result`,
   /// `/camera/snapshot/result`).
-  void onAppResult(Map<String, dynamic> frame) {
+  void onCommandResult(Map<String, dynamic> frame) {
     final d = frames.msgOf(frame);
     final id = d['id'];
     final status = d['status'];

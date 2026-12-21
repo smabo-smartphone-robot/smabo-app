@@ -13,7 +13,7 @@ void main() {
   setUp(() async => hub = await startHub());
   tearDown(() async => hub.stop());
 
-  test('web drive command reaches the ESP32 without its prefix', () async {
+  test('a drive command reaches the ESP32', () async {
     final e = await esp32(hub);
     final w = await web(hub);
     await w.drain(50);
@@ -28,29 +28,15 @@ void main() {
     (hub as Hub).onClientsChanged = () => calls++;
     final e = await esp32(hub);
     final w = await web(hub);
-    await w.drain(50);
-    expect((hub.count('esp32'), hub.count('web'), calls), (1, 1, 2));
+    await w.drain();
+    expect((hub.clients.length, calls > 0), (2, true));
+    calls = 0;
     await e.close();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect((hub.count('esp32'), calls), (0, 3));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect((hub.clients.length, calls), (1, 1));
   });
 
-  test('web gets connection notices', () async {
-    await esp32(hub);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    final w = await web(hub);
-    expect(await w.drain(), anyElement(equals({'op': 'notice', 'source': 'esp32', 'event': 'connected', 'total': 1})));
-    final a = await app(hub);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await a.close();
-    final notices = [
-      for (final f in await w.drain())
-        if (f['op'] == 'notice' && f['source'] == 'app') f['event']
-    ];
-    expect(notices, ['connected', 'disconnected']);
-  });
-
-  test('app topics go to the app, not the ESP32', () async {
+  test('a command goes to who asked for it, not to the others', () async {
     final e = await esp32(hub);
     final a = await app(hub);
     final w = await web(hub);
@@ -60,15 +46,15 @@ void main() {
     expect(topics(await e.drain()), isNot(contains('/robot_face/expression')));
   });
 
-  test('ESP32 config sets the odometry; /wheel_vels becomes /odom', () async {
+  test('what the base says sets the odometry; /wheel_vels becomes /odom', () async {
     final e = await esp32(hub);
     final w = await web(hub);
     await w.drain(50);
-    e.send(pub('/config', {'data': jsonEncode({'dc': {'wheel_separation': 0.5}})}));
+    e.send(pub('/mobile_robot_info', {'enabled': true, 'wheel_separation': 0.5}));
     // turning in place: wz = (right - left) / separation = 0.2 / 0.5
     e.send(pub('/wheel_vels', {'left': -0.1, 'right': 0.1, 'dt': 0.1}));
     final got = await w.drain();
-    expect(topics(got), containsAll(['/config', '/odom', '/wheel_vels']));
+    expect(topics(got), containsAll(['/mobile_robot_info', '/odom', '/wheel_vels']));
     final odom = got.lastWhere((f) => f['topic'] == '/odom');
     expect(((odom['msg'] as Map)['twist']['twist']['angular']['z'] as num), closeTo(0.4, 1e-6));
     expect(got.lastWhere((f) => f['topic'] == '/wheel_vels')['msg'], {'left': -0.1, 'right': 0.1, 'dt': 0.1});
@@ -80,7 +66,8 @@ void main() {
     final x = await ext(hub);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await w.drain(0);
-    await x.drain(0);
+    e.send(pub('/mobile_robot_info', {'enabled': true}));
+    await x.drain(50);
     hub.odomEnabled = false;
     e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
     for (final got in [topics(await w.drain()), topics(await x.drain())]) {
@@ -92,62 +79,30 @@ void main() {
     expect(topics(await w.drain()), contains('/odom'));
   });
 
-  test('the path is the role; one that is no name cannot connect', () async {
-    final e = await esp32(hub);
-    for (final path in ['', 'web/x']) {
-      await expectLater(WebSocket.connect('ws://127.0.0.1:${hub.port}/$path'), throwsA(isA<WebSocketException>()));
+  test('any path connects, and changes nothing', () async {
+    for (final path in ['', 'x', 'a/b']) {
+      final ws = await WebSocket.connect('ws://127.0.0.1:${hub.port}/$path');
+      await ws.close();
     }
-    // a web connection stays web whatever it sends: an ESP32's topic does not reach the browsers as data
-    final w = await web(hub);
-    final x = await ext(hub);
-    await w.drain(50);
-    await x.drain(50);
-    w.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
-    expect(topics(await x.drain()).where((t) => t == '/wheel_vels' || t == '/odom'), isEmpty);
-    expect(hub.count('web'), 1);
-    expect(hub.count('esp32'), 1);
-    await e.drain(10);
   });
 
-  test('topics not in web\'s table are dropped', () async {
-    final e = await esp32(hub);
+  test('/server/info on joining; /hello gives a name, is not relayed and changes nothing else', () async {
     final w = await web(hub);
-    await w.drain(50);
-    w.send(pub('/nav/command', {'data': '{"op": "mapping"}'}));
-    w.send(pub('/cmd_vel', twist));
-    expect(topics(await e.drain()), ['/server/info', '/cmd_vel']);
-  });
-
-  test('/server/info on join, and the hello notice to web', () async {
-    final w = await web(hub);
-    final e = await esp32(hub);
-    final i = info(await e.drain());
-    expect(i.first['server'], 'smabo-hub');
-    expect(i.first['protocol'], HubTables.version);
-    expect(i.first['ext'], false);
-    await w.drain(0);
-    e.send(pub('/hello', {'protocol': HubTables.version, 'client': 'smabo-esp32', 'version': '0.1.0'}));
-    expect(info(await e.drain()), isNotEmpty);
-    final notes = [for (final f in await w.drain()) if (f['event'] == 'hello') f];
-    expect(notes, [
-      {'op': 'notice', 'source': 'esp32', 'event': 'hello', 'client': 'smabo-esp32', 'version': '0.1.0',
-       'protocol': HubTables.version, 'expected': HubTables.version, 'ok': true}
-    ]);
-    final w2 = await web(hub);
-    expect([for (final f in await w2.drain()) if (f['event'] == 'hello') f], notes);
-  });
-
-  test('protocol mismatch is flagged and /hello is not relayed', () async {
-    final e = await esp32(hub);
-    final a = await app(hub);
-    final w = await web(hub);
-    await w.drain(50);
-    await e.drain(0);
-    a.send(pub('/hello', {'protocol': 0, 'client': 'smabo-app', 'version': '0.0.9'}));
-    final notes = [for (final f in await w.drain()) if (f['event'] == 'hello') f];
-    expect(notes.first['ok'], false);
-    expect(notes.first['expected'], HubTables.version);
-    expect(topics(await e.drain()), isNot(contains('/hello')));
+    final e = await TestWs.connect(hub.port); // asks for nothing
+    final first = await e.next();
+    expect(first['topic'], '/server/info');
+    expect(first['msg'], {'protocol': HubTables.version, 'server': 'smabo-hub', 'version': hub.version, 'in_app': false});
+    Map of(List<Map<String, dynamic>> frames) => clients(frames).last;
+    var me = of(await w.drain());
+    expect((me['name'], me['addr'], me['protocol'], me['robot']), ('127.0.0.1', '127.0.0.1', 0, false));
+    expect(me['since'], isA<int>());
+    e.send(pub('/hello', {'protocol': 0, 'client': 'smabo-esp32', 'version': '0.1.0', 'http_port': 80}));
+    final got = await w.drain();
+    expect(topics(got), isEmpty);
+    me = of(got);
+    expect((me['name'], me['version'], me['protocol'], me['http_port']), ('smabo-esp32', '0.1.0', 0, 80));
+    await e.close();
+    expect(clients(await w.drain()), hasLength(1));
   });
 
   group('camera preview (the phone is the camera peer)', () {
@@ -180,11 +135,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await a.drain(0);
       await e.drain(0);
-      w.send(pub('/vision/config', {'data': '{"mode": "face"}'}));
-      e.send(pub('/config', {'data': '{"servos": {"joints": {"head_pan": {}}}}'}));
+      w.send(pub('/vision/config/set', {'data': '{"mode": "face"}'}));
+      e.send(pub('/joint_info', {'joints': [{'name': 'head_pan', 'min': -1, 'max': 1}]}));
       e.send(pub('/joint_states', {'name': ['head_pan'], 'position': [0.1]}));
-      expect(topics(await a.drain()), containsAll(['/vision/config', '/config', '/joint_states']));
-      expect(topics(await e.drain()), isNot(contains('/vision/config')));
+      expect(topics(await a.drain()), containsAll(['/vision/config/set', '/joint_info', '/joint_states']));
+      expect(topics(await e.drain()), isNot(contains('/vision/config/set')));
 
       await w.drain(0);
       a.send(pub('/vision/config', {'data': '{"mode": "face"}'}));
@@ -216,24 +171,22 @@ void main() {
       final w = await web(hub);
       final x = await ext(hub);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(info(await w.drain()).last['ext'], true);
+      e.send(pub('/mobile_robot_info', {'enabled': true}));
+      await w.drain();
       await x.drain(0);
       e.send(pub('/scan', {'ranges': [1.0]}));
       e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       a.send(pub('/imu/data', {'x': 1}));
-      w.send(pub('/initialpose', {}));
-      w.send(pub('/vision/config', {'data': '{}'}));
+      w.send(pub('/vision/config/set', {'data': '{}'}));
       final got = topics(await x.drain());
       expect(got, containsAll(['/scan', '/wheel_vels', '/odom', '/imu/data']));
-      // the Nav tab talks to the PC's rosbridge itself; nothing comes through the hub
-      expect(got, isNot(contains('/initialpose')));
-      expect(got, isNot(contains('/vision/config')));
+      expect(got, isNot(contains('/vision/config/set')));
 
       await e.drain(0);
       await a.drain(0);
       x.send(pub('/cmd_vel', twist));
       x.send(pub('/robot_face/look_at', {'pose': {}}));
-      x.send(pub('/map', {'info': {}})); // not in ext's table: dropped
+      x.send(pub('/map', {'info': {}})); // nobody asked for it
       expect(topics(await e.drain()), ['/cmd_vel']);
       expect(topics(await a.drain()), ['/robot_face/look_at']);
       expect(topics(await w.drain()), isNot(contains('/map')));
@@ -297,44 +250,6 @@ void main() {
       expect(topics(await x.drain()), isEmpty);
     });
 
-    test('smabo-app hears when an outside program comes and goes', () async {
-      final a = await app(hub);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await a.drain(0);
-      final x = await ext(hub);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(info(await a.drain()).last['ext'], true);
-      await x.close();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(info(await a.drain()).last['ext'], false);
-    });
-
-    test('web gets the list of outside programs: address, hello, time', () async {
-      final w = await web(hub);
-      await w.drain(0);
-      final x = await ext(hub);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      var exts = info(await w.drain()).last['exts'] as List;
-      expect(exts, hasLength(1));
-      expect(exts.first['addr'], '127.0.0.1');
-      expect(exts.first['client'], '');
-      expect(exts.first['since'], isA<int>());
-      x.send(pub('/hello', {'protocol': HubTables.version, 'client': 'smabo-ros-bridge', 'version': '0.4.0'}));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      exts = info(await w.drain()).last['exts'] as List;
-      expect(exts.first['client'], 'smabo-ros-bridge');
-      expect(exts.first['version'], '0.4.0');
-      final x2 = await ext(hub);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(info(await w.drain()).last['exts'], hasLength(2));
-      await x2.close();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(info(await w.drain()).last['exts'], hasLength(1));
-      await x.close();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(info(await w.drain()).last['exts'], isEmpty);
-    });
-
     test('ext gets the text and vision results unless they are withheld', () async {
       final a = await app(hub);
       final x = await ext(hub);
@@ -344,7 +259,7 @@ void main() {
       a.send(pub('/vision/detections', {'detections': []}));
       expect(topics(await x.drain()), containsAll(['/speech_to_text', '/vision/detections']));
 
-      hub.extWithheld = {'/speech_to_text'};
+      hub.withheld = {'/speech_to_text'};
       a.send(pub('/speech_to_text', {'text': 'hello'}));
       a.send(pub('/vision/markers', {'markers': []}));
       final got = topics(await x.drain());
@@ -359,14 +274,16 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await w.drain(0);
       await x.drain(0);
-      hub.extWithheld = {'/wheel_vels'};
+      e.send(pub('/mobile_robot_info', {'enabled': true}));
+      await x.drain(50);
+      hub.withheld = {'/wheel_vels'};
       e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       var got = topics(await x.drain());
       expect(got, contains('/odom'));
       expect(got, isNot(contains('/wheel_vels')));
       expect(topics(await w.drain()), containsAll(['/odom', '/wheel_vels']));
 
-      hub.extWithheld = {'/odom'};
+      hub.withheld = {'/odom'};
       e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       got = topics(await x.drain());
       expect(got, contains('/wheel_vels'));
@@ -411,7 +328,7 @@ void main() {
     client.close();
   });
 
-  test('a browser reaches the ESP32\'s REST API through /devices/esp32', () async {
+  test('a browser reaches a device\'s REST API through its name', () async {
     final device = await HttpServer.bind('127.0.0.1', 0);
     device.listen((r) async {
       final body = await utf8.decodeStream(r);
@@ -428,13 +345,13 @@ void main() {
       return (r.statusCode, await utf8.decodeStream(r));
     }
 
-    expect((await call('GET', '/devices/esp32/config')).$1, 504); // not announced yet
-    e.send(pub('/config_url', {'data': 'http://127.0.0.1:${device.port}'}));
+    expect((await call('GET', '/devices/smabo-esp32/config')).$1, 504); // not announced yet
+    e.send(hello('smabo-esp32', port: device.port));
     await e.drain(100);
-    final (status, text) = await call('POST', '/devices/esp32/config', '{"a":1}');
+    final (status, text) = await call('POST', '/devices/smabo-esp32/config', '{"a":1}');
     expect(status, 200);
     expect(jsonDecode(text), {'method': 'POST', 'path': '/config', 'body': '{"a":1}'});
-    expect((await call('GET', '/devices/robot/x')).$1, 404);
+    expect((await call('GET', '/devices/robot/x')).$1, 504);
     client.close();
     await device.close(force: true);
   });

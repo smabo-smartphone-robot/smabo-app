@@ -44,7 +44,7 @@ class MotionTools {
 }
 
 class Motion {
-  /// [send]: a frame (canonical topic names) to the ESP32.
+  /// [send]: hands on a frame (a publish).
   Motion({required this.send, Obstacles? obstacles, this.tick = const Duration(milliseconds: 50)})
       : _obstacles = obstacles ?? Obstacles();
 
@@ -110,8 +110,8 @@ class Motion {
     _turned += turned;
   }
 
-  void onEsp32Gone() {
-    abort(ToolReason.esp32NotConnected);
+  void onRobotGone() {
+    abort(ToolReason.noRobot);
     _robot = null;
     _pose = null;
     _list = const JointList([], enabled: false);
@@ -375,7 +375,7 @@ class Motion {
 
   Future<ToolResult> _drive(double target, {required bool turn}) async {
     final mode = driveMode;
-    if (mode == null) return ToolResult.rejected(ToolReason.esp32NotConnected);
+    if (mode == null) return ToolResult.rejected(ToolReason.noRobot);
     if (mode == 'off') return ToolResult.rejected(ToolReason.driveOff);
     final measured = mode == 'encoder';
     final top = turn

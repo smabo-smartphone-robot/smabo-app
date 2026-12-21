@@ -210,7 +210,7 @@ void main() {
     expect(read(s.location()), {'latitude': 35.123457, 'longitude': 135.0, 'may_be_off_by_m': 4, 'measured_s_ago': 7});
     now += const Duration(seconds: 60);
     expect(s.location().reason, ToolReason.nothingFromGps);
-    s.onAppGone();
+    ['/vision/config', '/imu/data', '/gps/fix'].forEach(s.onGone);
     expect(s.hasFix, isFalse);
   });
 
@@ -241,7 +241,7 @@ void main() {
       hub.llm.tools.permissions.allowCamera = true;
       await a.close();
       await Future<void>.delayed(const Duration(milliseconds: 150));
-      expect((await call(SenseTools.findings)).reason, ToolReason.appNotConnected);
+      expect((await call(SenseTools.findings)).reason, ToolReason.visionOff);
     });
 
     test('get_posture is free to read, get_location needs its own permission', () async {
@@ -268,6 +268,7 @@ void main() {
     test('get_distances while a device with a LiDAR is connected, also over MCP', () async {
       expect(await names(), isNot(contains(SenseTools.distances)));
       final e = await esp32(hub);
+      e.send(pub('/sensor_info', {'sensors': [{'name': 'lidar'}]}));
       e.send(pub('/scan', scan((_) => 2)));
       await e.drain();
       expect(await names(), contains(SenseTools.distances)); // moving is not allowed: reading is

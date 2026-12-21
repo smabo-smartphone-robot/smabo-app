@@ -67,32 +67,20 @@ class ImuFusion {
 /// app mode.
 ///
 /// The caller supplies a [publish] sink (topic, msg) — wired to the server
-/// [WsClient]. The IMU is sent once per gyroscope event (see [ImuFusion]); the
-/// on-screen preview gets at most [previewHz] of them.
+/// [WsClient]. The IMU is sent once per gyroscope event (see [ImuFusion]).
 class SensorService {
   SensorService(this._publish);
 
   final void Function(String topic, Map<String, dynamic> msg) _publish;
 
-  static const previewHz = 20;
-
   StreamSubscription<AccelerometerEvent>? _accelSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
   StreamSubscription<Position>? _gpsSub;
-  DateTime? _lastPreview;
 
   bool _imuOn = false;
   bool _gpsOn = false;
   bool get imuOn => _imuOn;
   bool get gpsOn => _gpsOn;
-
-  // Latest values + live streams for on-screen previews.
-  final _imuController = StreamController<ImuSample>.broadcast();
-  final _gpsController = StreamController<Position>.broadcast();
-  ImuSample? lastImu;
-  Position? lastGps;
-  Stream<ImuSample> get imuStream => _imuController.stream;
-  Stream<Position> get gpsStream => _gpsController.stream;
 
   // ----------------------------------------------------------------- IMU
   /// Starts the IMU at [rateHz], or restarts it at that rate when running.
@@ -128,15 +116,6 @@ class SensorService {
         stamp: s.stamp,
       ),
     );
-    lastImu = s;
-    final now = DateTime.now();
-    final last = _lastPreview;
-    if (last != null &&
-        now.difference(last).inMicroseconds < 1e6 / previewHz) {
-      return;
-    }
-    _lastPreview = now;
-    if (!_imuController.isClosed) _imuController.add(s);
   }
 
   // ----------------------------------------------------------------- GPS
@@ -170,8 +149,6 @@ class SensorService {
         horizontalAccuracy: p.accuracy,
       ),
     );
-    lastGps = p;
-    if (!_gpsController.isClosed) _gpsController.add(p);
   }
 
   Future<bool> _ensureLocationPermission() async {
@@ -187,7 +164,5 @@ class SensorService {
   void dispose() {
     stopImu();
     stopGps();
-    _imuController.close();
-    _gpsController.close();
   }
 }

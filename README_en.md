@@ -96,12 +96,12 @@ Smartphone (smabo-app)
 ### Protocol
 
 The parts of the app connect to the server inside the app (`ws://127.0.0.1:9090`) over WebSocket (rosbridge v2.0 compatible JSON).
-The ESP32, smabo-web and programs outside the phone connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
+The ESP32, smabo-web and programs of your own connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
 
-The server tells who sent a message by the path each one connected to (`/app`, `/esp32`, `/web`; for programs outside the phone any name, such as `/ros`). Topic names are the same when sent and when received.
+The server hands each topic to those who `subscribe`d to it. Topic names are the same when sent and when received.
 
-- Sends: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
-- Receives: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`
+- Sends: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/vision/config`, `/speech/say/result`, `/robot_face/expression/result`
+- Receives: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/vision/config/set`, `/webrtc/answer`
 - On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
 
 Camera video goes over WebRTC, not WebSocket (only the signaling goes through the server).
@@ -113,11 +113,11 @@ sequenceDiagram
   participant C as client (ESP32, smabo-web, parts of the app, …)
   participant S as server (smabo_hub :9090)
   participant O as other clients
+  S-->>C: /server/info (protocol number)
   C->>S: advertise (topics it sends), subscribe (topics it takes)
-  C->>S: /hello (protocol number)
-  S-->>C: /server/info
+  C->>S: /hello (name, version, protocol number)
   C->>S: publish /imu/data etc.
-  S->>O: /imu/data, to those the sender's role sends it to
+  S->>O: /imu/data, to those who asked for it
 ```
 
 
@@ -129,7 +129,7 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 |---|---|
 | `GET /config` | All settings (JSON) |
 | `POST /config` | Send partial JSON to change only those items. The reply is `{"ok": true, "ignored": [...]}` (unknown items, read-only items and values of the wrong type are ignored and listed) |
-| `/phone/config_url` | `http://<phone IP>:8081`. On connecting and every 5 seconds |
+| `http_port` in `/hello` | The port of this API (8081). The server's `/devices/smabo-app/…` reaches it |
 | `/phone/config` | All settings (JSON string). On connecting and on every change (from the app's settings screen or over REST) |
 
 ```json
@@ -147,19 +147,19 @@ As with the ESP32, settings can be read and written over REST. smabo-web's Confi
 }
 ```
 
-`http`, `app` and the list of expressions are read-only. `send_*` are what goes to programs outside the phone (while the phone recognizes speech, `send_audio` works only on Android 13 or later, which can turn a recording into text; an iPhone or an older Android sends the text and no audio). Only where speech is recognized is kept in the hub, at `/speech/config` ("Speech recognition" below). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
+`http`, `app` and the list of expressions are read-only. `send_*` are what goes to programs outside the phone (while the phone recognizes speech, `send_audio` works only on Android 13 or later, which can turn a recording into text; an iPhone or an older Android sends the text and no audio). Only where speech is recognized is kept in the server, at `/speech/config` ("Speech recognition" below). The model is `lib/core/models/phone_config.dart`; the server is `lib/services/config_server.dart`.
 
 #### Speech recognition
 
-Choose where speech becomes text in smabo-web's Config tab, under "Phone (smabo-app)" → "Voice" (the hub's `GET/POST /speech/config`). It works whether the LLM is on or off.
+Choose where speech becomes text in smabo-web's Config tab, under "Phone (smabo-app)" → "Voice" (the server's `GET/POST /speech/config`). It works whether the LLM is on or off.
 
 | Where (`source`) | What happens |
 |---|---|
 | The phone (`phone`, default) | The OS's recogniser turns it into text (free) |
-| An outside service (`api`) | The phone records what follows the wake word and the hub sends it to an API shaped like OpenAI's `/audio/transcriptions` (`url`, `model`, `api_key`). A paid service charges each time you talk, even while the LLM is off |
+| An outside service (`api`) | The phone records what follows the wake word and the server sends it to an API shaped like OpenAI's `/audio/transcriptions` (`url`, `model`, `api_key`). A paid service charges each time you talk, even while the LLM is off |
 | Send to an extension (`extension`) | The recording goes to the extension on `/speech/audio` with an `id`; it answers on `/speech_to_text` with the same `id` (once, within 60 seconds, or with an `error`). While no extension is connected, the phone recognizes speech, and that text does not go to the LLM |
 
-- The hub sends the text two ways: `/speech_to_text` (to show it in smabo-web and tell extensions) and, while the LLM is on, its conversation. An extension that passes `/speech_to_text` on to `/llm/prompt` makes the LLM answer twice
+- The server sends the text two ways: `/speech_to_text` (to show it in smabo-web and tell extensions) and, while the LLM is on, its conversation. An extension that passes `/speech_to_text` on to `/llm/prompt` makes the LLM answer twice
 - Only text from the chosen place goes to the LLM
 - The language is `voice.stt_locale` wherever it is recognized. The API key is handled like the LLM's
 
@@ -184,13 +184,13 @@ As in the app's editor, when both eyes are shared (`per_eye: false`) the right e
 
 ### LLM and MCP
 
-The hub (`packages/smabo_hub`) has three parts for LLMs, the same in the phone's hub and in a hub on a PC (`dart run smabo_hub`):
+The server (`packages/smabo_hub`) has three parts for LLMs, the same in the phone's server and in one on a PC (`dart run smabo_hub`):
 
 - **The tool layer**: every tool an LLM uses goes through it. It checks that the tool exists and that the arguments fit, logs the call, runs it and returns the result. smabo's own tools are listed below; tools added by extensions go through the same layer
 - **The conversation host**: it gives what it heard, or text sent to it, to the LLM, runs the tools the LLM picks through the tool layer, and reads the answer aloud. Each answer goes to smabo-web and extensions on `/llm/response`. Off by default. So that a paid LLM is not called without end, it answers at most 10 times a minute with at most 3 waiting (the rest come back with `ok: false`)
-- **The MCP server**: `/mcp` on the hub's port (Streamable HTTP). LLM hosts outside (Claude Code, Gemini CLI, LM Studio …) can use the same tools
+- **The MCP server**: `/mcp` on the smabo server's port (Streamable HTTP). LLM hosts outside (Claude Code, Gemini CLI, LM Studio …) can use the same tools
 
-**The MCP tools** (the hub's own. The conversation host's LLM uses the same ones except `say`: its answer is read aloud anyway)
+**The MCP tools** (the server's own. The conversation host's LLM uses the same ones except `say`: its answer is read aloud anyway)
 
 | Tool | Arguments | What it does | When it can be used |
 |---|---|---|---|
@@ -211,15 +211,15 @@ The hub (`packages/smabo_hub`) has three parts for LLMs, the same in the phone's
 
 With two or more arms, `move_arm` and `set_gripper` also need `arm` (which one). The tools smabo-ros adds are in [smabo-ros's README](https://github.com/smabo-smartphone-robot/smabo-ros#readme), under "Tools for the LLM".
 
-Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)" (the hub's `GET/POST /llm/config`). Each section takes effect with its Save button and cannot be saved while a required field is empty. The LLM button on smabo-app's face screen also turns it on and off.
+Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)" (the server's `GET/POST /llm/config`). Each section takes effect with its Save button and cannot be saved while a required field is empty. The LLM button on smabo-app's face screen also turns it on and off.
 
 | Setting | What it is |
 |---|---|
 | Kind | OpenAI-compatible (OpenAI, Gemini's OpenAI-compatible address, Ollama, LM Studio …) or Claude (Messages API) |
-| Address, model, API key | e.g. `http://<PC>:11434/v1` for Ollama. The API key is kept in the hub and never sent back (only whether one is set, `api_key_set`, and its last 4 characters to tell keys apart, `api_key_hint`; none for keys under 12 characters). Changing the address to another server removes the saved key, so a key is never sent to another server |
+| Address, model, API key | e.g. `http://<PC>:11434/v1` for Ollama. The API key is kept in the server and never sent back (only whether one is set, `api_key_set`, and its last 4 characters to tell keys apart, `api_key_hint`; none for keys under 12 characters). Changing the address to another server removes the saved key, so a key is never sent to another server |
 | Test | `POST /llm/test`: a short exchange that calls `get_status` |
 
-**What the tools may do**: set under "What the LLM and MCP may do" in the Config tab (the hub's `GET/POST /tools/config`). It applies to the LLM and the MCP server alike, and turning the LLM off does not change it.
+**What the tools may do**: set under "What the LLM and MCP may do" in the Config tab (the server's `GET/POST /tools/config`). It applies to the LLM and the MCP server alike, and turning the LLM off does not change it.
 
 | Setting | What it is |
 |---|---|
@@ -227,7 +227,7 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 | See the camera (`allow_camera`) | Off by default. `look` can be used while it is on and the app's camera is on, and `get_detections` while the image processing is on too |
 | Know the position (`allow_location`) | Off by default. `get_location` can be used while it is on and the app's GPS is on |
 
-**Rules for moving** (kept in the hub, outside the LLM)
+**Rules for moving** (kept in the server, outside the LLM)
 
 - Up to 1 m or 360° at a time, at 0.15 m/s and 1.0 rad/s; servos at 60°/s within the joints' limits. One moving tool at a time
 - Distance and angle are measured by the wheel encoders. Without them they are estimated from the time, and the result says so
@@ -250,17 +250,17 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 - Except for the position, none uses data older than 2.5 seconds; they say why they cannot read instead
 - A small LLM (such as Ollama's `qwen2.5:7b`) may answer with a made-up distance or place without calling the tool. Do not rely on its answers for safety
 
-**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the hub, so it works with robots without an ESP32 too. The state of the servo board is known only when the ESP32 has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
+**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the server, so it works with robots without an ESP32 too. The state of the servo board is known only when the ESP32 has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
 
-**Where the API key is kept**: on the phone, encrypted with Android's Keystore or iOS's Keychain. In a hub on a PC, in the file, readable by its owner only.
+**Where the API key is kept**: on the phone, encrypted with Android's Keystore or iOS's Keychain. In a server on a PC, in the file, readable by its owner only.
 
 Connecting an LLM host outside (Claude Code, for example):
 
 ```bash
-claude mcp add --transport http smabo http://<hub address>:9090/mcp
+claude mcp add --transport http smabo http://<server address>:9090/mcp
 ```
 
-Claude Desktop's and claude.ai's custom connectors connect from Anthropic's cloud, so they cannot reach a hub inside your LAN directly.
+Claude Desktop's and claude.ai's custom connectors connect from Anthropic's cloud, so they cannot reach a server inside your LAN directly.
 
 **Talking in text**: text can go to the conversation host without speech; it continues the same conversation.
 
@@ -270,7 +270,7 @@ Claude Desktop's and claude.ai's custom connectors connect from Anthropic's clou
 
 **Extensions' tools**: a program outside the phone (such as smabo-ros) can add tools by sending a list of tools (`smabo_interfaces/ToolList`, with what an MCP tool definition has) on `/tools/list`. The result comes on `/tools/status` with the `id` of the list. A call arrives on `/tools/call`; answer on `/tools/result` with the same id. The tools go away when the program disconnects. `/tools/cancel` arrives when a call must end early. See smabo-protocol's README.
 
-When the hub runs on a PC, `--llm-config <file>` says where the settings are kept (the file is made readable by its owner only).
+When the server runs on a PC, `--llm-config <file>` says where the settings are kept (the file is made readable by its owner only).
 
 ### Who can connect
 
@@ -388,5 +388,5 @@ Sign an APK you give to others with your own key. Without one it is signed with 
 
 ## Versions and compatibility
 
-Combine smabo repositories with the same minor number (`0.2.x`, etc.). The rule for the protocol number is in
+Combine smabo repositories that speak the same protocol number; their version numbers need not match. The rule is in
 [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#versions-and-compatibility).

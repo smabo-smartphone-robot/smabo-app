@@ -11,9 +11,8 @@ import '../core/models/app_settings.dart';
 
 /// The smabo hub running inside the app (packages/smabo_hub).
 ///
-/// The ESP32 and browsers connect to `ws://<phone>:9090/esp32` and
-/// `ws://<phone>:9090/web`; the app itself connects to `/app` over 127.0.0.1
-/// like any other client. It also serves
+/// The ESP32, browsers and other programs connect to `ws://<phone>:9090`; the
+/// app itself does so over 127.0.0.1, like any other client. It also serves
 /// smabo-web (assets/web/smabo-web.zip, see tools/fetch_web.sh) on the same
 /// port, so a browser only needs `http://<phone>:9090/`.
 class HubService {
@@ -49,22 +48,18 @@ class HubService {
   Future<String?> setLlmEnabled(bool on) async =>
       await (_hub?.llm.change({'enabled': on}) ?? Future.value('no hub'));
 
-  /// How many clients of a role are connected: web (browsers), app (this
-  /// app's own connection), esp32, ext (a program outside the phone).
-  int count(String role) => _hub?.count(role) ?? 0;
+  /// Who is connected (this app's own connection too).
+  List<ClientInfo> get clients => _hub?.clients ?? const [];
 
-  /// The REST address the device of [role] (esp32, app) announced, or null.
-  String? deviceUrl(String role) => _hub?.deviceUrl(role);
+  /// The last REST request smabo-web made through the hub to the device called
+  /// [name]: when, and whether the device answered.
+  (DateTime, bool)? restLast(String name) => _hub?.restLast[name];
 
-  /// The last REST request smabo-web made to the device of [role] through
-  /// the hub: when, and whether the device answered.
-  (DateTime, bool)? restLast(String role) => _hub?.restLast[role];
-
-  /// Topics not handed to an extension (what is not sent outside).
+  /// Topics handed only to the operating screens (what is not sent outside).
   Set<String> _withheld = {};
-  set extWithheld(Set<String> topics) {
+  set withheld(Set<String> topics) {
     _withheld = topics;
-    _hub?.extWithheld = topics;
+    _hub?.withheld = topics;
   }
 
   /// Whether the hub works out `/odom` from the ESP32's `/wheel_vels`.
@@ -93,7 +88,7 @@ class HubService {
     try {
       await hub.start(address: InternetAddress.anyIPv4.address, port: AppSettings.hubPort);
       _hub = hub
-        ..extWithheld = _withheld
+        ..withheld = _withheld
         ..odomEnabled = _odom;
       error = null;
       _log('hub: listening on :${AppSettings.hubPort}${webBundled ? ' (with smabo-web)' : ''}');

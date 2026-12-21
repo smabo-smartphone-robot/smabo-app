@@ -1,14 +1,10 @@
-// Several devices (the esp32 role), and a program outside that is one of them.
-import 'dart:convert';
-
+// Several devices, and a program that is one of them besides what else it does.
 import 'package:smabo_hub/smabo_hub.dart';
 import 'package:test/test.dart';
 
+import 'esp32_info.dart';
 import 'helpers.dart';
 
-/// The settings go as JSON in a string, the rest as it is.
-Map<String, dynamic> said(String topic, Map<String, dynamic> data) =>
-    pub(topic, topic.endsWith('/config') ? {'data': jsonEncode(data)} : data);
 Map<String, dynamic> joint(String name) =>
     {'name': name, 'type': 'revolute', 'min': -1.5, 'max': 1.5, 'enabled': true, 'reads_position': true};
 Map<String, dynamic> config({bool drive = true, bool servos = true}) => {
@@ -33,8 +29,8 @@ void main() {
 
   test('an ESP32 with the wheels and a program with the arm: one robot', () async {
     final w = await web(hub), e = await esp32(hub), arm = await esp32(hub);
-    e.send(said('/config', config()));
-    arm.send(said('/joint_info', {'enabled': true, 'joints': [joint('elbow')]}));
+    describe(e, config());
+    arm.send(pub('/joint_info', {'enabled': true, 'joints': [joint('elbow')]}));
     final got = await w.drain();
     expect(jointNames(got), unorderedEquals(['neck', 'elbow']));
     expect(topics(got), contains('/mobile_robot_info'));
@@ -50,36 +46,40 @@ void main() {
     await arm.close();
     final left = await w.drain();
     expect(jointNames(left), ['neck']);
-    expect(left.where((f) => f['op'] == 'notice' && f['event'] == 'disconnected'), isEmpty);
+    expect(clients(left).where((c) => c['robot'] == true), hasLength(1));
     await e.close();
-    expect((await w.drain()).where((f) => f['op'] == 'notice' && f['event'] == 'disconnected'), hasLength(1));
+    expect(clients(await w.drain()).where((c) => c['robot'] == true), isEmpty);
   });
 
   test('a device whose servos are off does not add its joints to another\'s', () async {
     final w = await web(hub), e = await esp32(hub), arm = await esp32(hub);
-    e.send(said('/config', config(servos: false)));
-    arm.send(said('/joint_info', {'enabled': true, 'joints': [joint('elbow')]}));
+    describe(e, config(servos: false));
+    arm.send(pub('/joint_info', {'enabled': true, 'joints': [joint('elbow')]}));
     expect(jointNames(await w.drain()), ['elbow']);
   });
 
   test('only the wheels of the device that says it is the base make the position', () async {
     final w = await web(hub), e = await esp32(hub), base = await esp32(hub);
-    e.send(said('/config', config()));
-    base.send(said('/mobile_robot_info', {'enabled': true, 'measured': true}));
+    describe(e, config());
+    e.send(pub('/mobile_robot_info', {'enabled': false}));
+    base.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true}));
     await w.drain();
     e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
     expect(topics(await w.drain()), isNot(contains('/odom')));
   });
 
-  test('a program that is a device and an extension does not hear itself; others do', () async {
-    final me = await ext(hub), other = await ext(hub), dev = await esp32(hub);
-    me.send(said('/hello', {'protocol': HubTables.version, 'client': 'mine', 'version': '1', 'program': 'mine-1'}));
-    dev.send(said('/hello', {'protocol': HubTables.version, 'client': 'mine', 'version': '1', 'program': 'mine-1'}));
+  test('one connection is a device and all else it wants to be; it does not hear itself', () async {
+    final me = await ext(hub), other = await ext(hub), w = await web(hub);
+    me.send(pub('/joint_info', {'joints': [joint('elbow')]}));
+    me.send(pub('/tools/list', {'tools': []}));
     await me.drain();
-    await other.drain();
-    dev.send(pub('/joint_states', {'name': ['elbow'], 'position': [0.2]}));
+    await other.drain(0);
+    me.send(pub('/joint_states', {'name': ['elbow'], 'position': [0.2]}));
     expect(topics(await other.drain()), contains('/joint_states'));
-    expect(topics(await me.drain()), isNot(contains('/joint_states')));
+    expect(topics(await me.drain(0)), isNot(contains('/joint_states')));
+    expect(hub.llm.tools.motion.servoAngles['elbow'], closeTo(11.46, 0.01));
+    w.send(pub('/joint_trajectory', servo(['elbow'])));
+    expect(topics(await me.drain()), ['/joint_trajectory']);
   });
 
   test('no one comes first: a browser and another program both reach the robot', () async {
@@ -95,12 +95,12 @@ void main() {
   test('the LLM\'s drive ends when the base leaves, also with another device there', () async {
     hub.llm.tools.permissions.allowMotion = true;
     final e = await esp32(hub), base = await esp32(hub);
-    e.send(said('/config', config(drive: false)));
-    base.send(said('/mobile_robot_info', {'enabled': true, 'measured': false}));
+    describe(e, config(drive: false));
+    base.send(pub('/mobile_robot_info', {'enabled': true, 'measured': false}));
     await base.drain();
     final going = hub.llm.tools.call('move', {'distance_m': 1.0}, caller: 'test');
     await Future<void>.delayed(const Duration(milliseconds: 200));
     await base.close();
-    expect((await going).reason, ToolReason.esp32NotConnected);
+    expect((await going).reason, ToolReason.noRobot);
   });
 }

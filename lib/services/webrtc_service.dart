@@ -14,7 +14,7 @@ import '../core/models/app_settings.dart';
 ///    SDP (it waits for gathering); web answers on `/webrtc/preview/answer` and trickles
 ///    `/webrtc/preview/ice_candidate`.
 ///  - **an extension** (a program outside the phone, e.g. smabo-ros's
-///    webrtc_camera_node → /camera/image_raw), only while one is connected
+///    webrtc_camera_node → /camera/image_raw), only while one reads `/webrtc/offer`
 ///    and "video" is chosen to be sent outside: the app offers on `/webrtc/offer`, trickles
 ///    `/webrtc/ice_candidate`, and applies `/webrtc/answer`.
 ///
@@ -42,7 +42,7 @@ class WebRtcService {
   MediaStream? _stream;
   RTCPeerConnection? _extPc;
   final Map<String, RTCPeerConnection> _webPcs = {};
-  bool _extConnected = false;
+  String? _reader;
 
   bool get isActive => _stream != null;
 
@@ -62,15 +62,15 @@ class WebRtcService {
       debugPrint('WebRTC: camera failed — $e');
       return;
     }
-    if (_extConnected) await _offerToExtension();
+    if (_reader != null) await _offerToExtension();
   }
 
-  /// Whether the video goes to an extension (a program outside the phone):
-  /// one is connected (`/server/info` `ext`) and the video is chosen.
-  Future<void> setExtensionConnected(bool on) async {
-    if (on == _extConnected) return;
-    _extConnected = on;
-    if (on) {
+  /// Who outside gets the video ([RosProtocol.readerOf] `/webrtc/offer`), or null: nobody,
+  /// or it is not chosen. A new one gets a new offer.
+  Future<void> setVideoReader(String? reader) async {
+    if (reader == _reader) return;
+    _reader = reader;
+    if (reader != null) {
       if (_stream != null) await _offerToExtension();
     } else {
       await _close(_extPc);

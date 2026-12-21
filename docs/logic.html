@@ -67,13 +67,13 @@
 <h2 id="arch">2. 通信構成（アプリの中のサーバー）</h2>
 <table>
   <tr><th>エンドポイント</th><th>役割</th><th>送受信</th></tr>
-  <tr><td><b>サーバー</b><br><span class="muted">ws://127.0.0.1:9090/app（アプリの中）。外からは smabo-app.local:9090</span></td>
+  <tr><td><b>サーバー</b><br><span class="muted">ws://127.0.0.1:9090（アプリの中）。外からは smabo-app.local:9090</span></td>
       <td>顔・音声・センサ・画像処理・カメラのシグナリング・スマホの設定</td>
-      <td>送: <code>/imu/data</code>, <code>/gps/fix</code>, <code>/speech_to_text</code>, <code>/speech/audio</code>, <code>/vision/config</code>, <code>/vision/detections</code>, <code>/vision/markers</code>, <code>/cmd_vel</code>, <code>/joint_trajectory</code>（画像処理の追従）, <code>/webrtc/preview/offer</code>, <code>/webrtc/offer</code>, <code>/webrtc/ice_candidate</code>, <code>/phone/config</code>, <code>/phone/config_url</code>, <code>/hello</code><br>
-          受: <code>/robot_face/look_at</code>, <code>/robot_face/expression</code>, <code>/speech/say</code>, <code>/vision/config</code>, <code>/config</code>, <code>/joint_states</code>, <code>/webrtc/preview</code>, <code>/webrtc/preview/answer</code>, <code>/webrtc/preview/ice_candidate</code>, <code>/webrtc/answer</code>, <code>/server/info</code></td></tr>
+      <td>送: <code>/imu/data</code>, <code>/gps/fix</code>, <code>/speech/audio</code>, <code>/webrtc/offer</code>, <code>/webrtc/ice_candidate</code>, <code>/phone/config</code>, <code>/speech_to_text</code>, <code>/webrtc/preview/offer</code>, <code>/vision/config</code>, <code>/vision/detections</code>, <code>/vision/markers</code>, <code>/cmd_vel</code>, <code>/joint_trajectory</code>, <code>/hello</code>, <code>/speech/say/result</code>, <code>/robot_face/expression/result</code>, <code>/camera/snapshot/result</code><br>
+          受: <code>/robot_face/expression</code>, <code>/robot_face/look_at</code>, <code>/speech/say</code>, <code>/camera/snapshot</code>, <code>/webrtc/answer</code>, <code>/webrtc/preview</code>, <code>/webrtc/preview/answer</code>, <code>/webrtc/preview/ice_candidate</code>, <code>/vision/config/set</code>, <code>/joint_states</code>, <code>/joint_info</code>, <code>/server/info</code>, <code>/server/clients</code></td></tr>
 </table>
 <ul>
-  <li>サーバーの <code>/app</code> のパスにつなぐ。サーバーはつないだパスで送り手を見分けるので、トピック名はそのまま送る。</li>
+  <li>アプリの各部分も、ほかのプログラムと同じ形でサーバーにつなぐ。サーバーは、申し込んだ相手にそのままの名前でトピックを届ける。</li>
   <li>接続のたびに、送るトピックを <code>advertise</code>、受けるトピックを <code>subscribe</code> する（一覧は smabo-protocol から生成した <code>lib/core/wire/protocol.g.dart</code>）。</li>
   <li>カメラ映像は WebSocket ではなく <b>WebRTC</b> で smabo-web（と、選んだときは外部のプログラム）に送る（シグナリングのみ WebSocket）。</li>
   <li><code>WsClient</code> は自動再接続（バックオフ 0.5→8s）。<code>channel.ready</code> 確定で初めて
@@ -145,7 +145,7 @@
   <tr><td>カメラ</td><td>WebRTC（flutter_webrtc）で smabo-web へ送信（選んだときは外部のプログラムにも）。解像度 640×480（目安）。<b>フロント/バック選択</b>（既定フロント）。</td></tr>
 </table>
 <ul>
-  <li>各センサは画面下のトグル（Voice / Camera / IMU / GPS）で ON/OFF。設定画面に<b>ライブプレビュー</b>。</li>
+  <li>各センサは画面下のトグル（Voice / Camera / IMU / GPS）で ON/OFF。値は smabo-web の「センサー」タブで見る。</li>
 </ul>
 
 <h2 id="overlay">7. オーバーレイ自動非表示・設定画面</h2>

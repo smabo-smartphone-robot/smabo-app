@@ -1,7 +1,7 @@
-/// Who may drive: one browser at a time.
+/// Who may drive: one operating screen at a time (operators.dart).
 ///
-/// Several browsers can watch, but only the holder sends `/cmd_vel` and
-/// `/joint_trajectory`. The first browser that sends one gets control; others
+/// Several can watch, but only the holder sends `/cmd_vel` and
+/// `/joint_trajectory`. The first that sends one gets control; others
 /// see who drives and may take over (`{"op": "control", "action": "claim"}`).
 /// A zero `/cmd_vel` always goes through. Pure logic: connections are any objects.
 library;
@@ -10,7 +10,7 @@ import 'dart:convert';
 
 const controlTopics = {'/cmd_vel', '/joint_trajectory'};
 
-/// A `/cmd_vel` with every speed zero (allowed from any browser).
+/// A `/cmd_vel` with every speed zero (allowed from any screen).
 bool isStop(Map<String, dynamic> frame) {
   if (frame['topic'] != '/cmd_vel') return false;
   final msg = frame['msg'];
@@ -58,7 +58,7 @@ class Control {
     return (identical(holder, conn), false);
   }
 
-  /// The `control` notice for one browser.
+  /// The `control` notice for one screen.
   String notice(Object conn) => jsonEncode({
         'op': 'notice',
         'event': 'control',

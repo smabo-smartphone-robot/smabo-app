@@ -2,9 +2,7 @@
 
 /// smabo-app's side of the protocol (see ros_compat.dart).
 class ProtocolTables {
-  static const version = 6;
-  /// The WebSocket path the app connects to: the server knows the role from it.
-  static const endpoint = '/app';
+  static const version = 7;
 
   /// Topics the app publishes, with types.
   static const publish = <String, String>{
@@ -14,7 +12,6 @@ class ProtocolTables {
     '/webrtc/offer': 'smabo_interfaces/msg/SessionDescription',
     '/webrtc/ice_candidate': 'smabo_interfaces/msg/IceCandidate',
     '/phone/config': 'std_msgs/msg/String',
-    '/phone/config_url': 'std_msgs/msg/String',
     '/speech_to_text': 'smabo_interfaces/msg/SpeechText',
     '/webrtc/preview/offer': 'smabo_interfaces/msg/SessionDescription',
     '/vision/config': 'std_msgs/msg/String',
@@ -38,10 +35,10 @@ class ProtocolTables {
     '/webrtc/preview': 'smabo_interfaces/msg/CameraPreview',
     '/webrtc/preview/answer': 'smabo_interfaces/msg/SessionDescription',
     '/webrtc/preview/ice_candidate': 'smabo_interfaces/msg/IceCandidate',
-    '/vision/config': 'std_msgs/msg/String',
-    '/config': 'std_msgs/msg/String',
+    '/vision/config/set': 'std_msgs/msg/String',
     '/joint_states': 'sensor_msgs/msg/JointState',
     '/joint_info': 'smabo_interfaces/msg/JointInfo',
     '/server/info': 'smabo_interfaces/msg/ServerInfo',
+    '/server/clients': 'smabo_interfaces/msg/ServerClients',
   };
 }

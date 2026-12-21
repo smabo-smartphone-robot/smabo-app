@@ -7,8 +7,7 @@
 /// is about to drive over? So a new sensor only has to send `/range`; a bumper
 /// (or one that tells a missing floor) sends 0 when it is touched.
 ///
-/// Where each sensor sits comes from `/sensor_info`: made from the ESP32's
-/// `/config`, or told by the device itself (`/esp32/sensor_info`). Frame: the
+/// Where each sensor sits comes from the `/sensor_info` of its device. Frame: the
 /// robot's `base_link`; x forward, y left, in m; angles in rad, left positive.
 library;
 
@@ -32,20 +31,6 @@ class Mount {
       for (final s in list)
         if (s is Map && _name(s['name']) != null)
           Mount(_name(s['name'])!, x: _num(s['x']) ?? 0, y: _num(s['y']) ?? 0, yaw: _num(s['yaw']) ?? 0)
-    ];
-  }
-
-  /// From the ESP32's settings: the LiDAR and the sensors turned on.
-  static List<Mount> fromEsp32(Map cfg) {
-    final modes = cfg['modes'], lidar = cfg['lidar'], sensors = cfg['sensors'];
-    return [
-      if (modes is Map && modes['lidar'] == true && lidar is Map && _name(lidar['frame_id']) != null)
-        Mount(_name(lidar['frame_id'])!, x: _num(lidar['x']) ?? 0, y: _num(lidar['y']) ?? 0),
-      if (sensors is Map)
-        for (final e in sensors.entries)
-          if (e.value case final Map s when s['enabled'] != false && s['driver'] is String)
-            Mount('${e.key}',
-                x: _num(s['x']) ?? 0, y: _num(s['y']) ?? 0, yaw: (_num(s['yaw_deg']) ?? 0) * math.pi / 180),
     ];
   }
 
@@ -130,6 +115,13 @@ class Obstacles {
   Map<String, double?> get readings => {
         for (final e in _ranges.entries)
           if (_clock() - e.value.$2 <= fresh) e.key.$2: _distance(e.value.$1)
+      };
+
+  /// The sensors that send data now.
+  Set<String> get sending => {
+        for (final m in [_scans, _ranges])
+          for (final e in m.entries)
+            if (_clock() - e.value.$2 <= fresh) e.key.$2
       };
 
   bool get hasRanges => _ranges.isNotEmpty;

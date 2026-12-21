@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/i18n/i18n.dart';
+import '../../core/wire/ros_compat.dart';
 import '../../state/app_state.dart';
 
-/// What is connected to this phone, one lamp per way of talking:
-/// smabo-web (WebSocket, WebRTC video, REST through the hub), smabo-esp32
-/// (WebSocket, REST) and an extension such as smabo-ros (WebSocket, WebRTC).
+/// What is connected to this phone, by the name it gave, one lamp per way of
+/// talking: WebSocket, WebRTC (who gets the video) and REST (who has an API, and
+/// smabo-web's requests to them). smabo-web and smabo-esp32 are shown while they
+/// are away too.
 class ConnectionStatus extends StatefulWidget {
   const ConnectionStatus({super.key, required this.state, this.compact = false});
   final AppState state;
@@ -49,39 +51,33 @@ class _ConnectionStatusState extends State<ConnectionStatus> {
     final rtc = widget.state.webrtc;
     final now = DateTime.now();
 
-    // smabo-web's REST: a request (to the phone or the ESP32) lately
-    final lastWeb = [hub.restLast('app'), hub.restLast('esp32')]
-        .whereType<(DateTime, bool)>()
-        .map((e) => e.$1)
-        .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
-    final webRest = lastWeb != null && now.difference(lastWeb) < ConnectionStatus.restRecent;
-
-    // the ESP32's REST: its address is known, and the last request it got answered
-    final espLast = hub.restLast('esp32');
-    final espRest = hub.deviceUrl('esp32') == null
-        ? _Lamp.off
-        : (espLast != null && !espLast.$2 ? _Lamp.failed : _Lamp.on);
-
-    // (name, lamp, how many are connected — shown when known and not zero)
-    (String, _Lamp, int?) ws(String role) =>
-        ('WebSocket', hub.count(role) > 0 ? _Lamp.on : _Lamp.off, hub.count(role));
+    // smabo-web's REST: a request to any device lately
+    final others = [for (final c in hub.clients) if (c.name != RosProtocol.clientName) c];
+    final names = {'smabo-web', 'smabo-esp32', ...others.map((c) => c.name)};
+    final webRest = [RosProtocol.clientName, ...names].any((n) {
+      final last = hub.restLast(n);
+      return last != null && now.difference(last.$1) < ConnectionStatus.restRecent;
+    });
     _Lamp lamp(bool on) => on ? _Lamp.on : _Lamp.off;
 
-    final groups = <(String, List<(String, _Lamp, int?)>)>[
-      ('smabo-web', [
-        ws('web'),
-        ('WebRTC', lamp(rtc.webVideoConnected), rtc.webVideoCount),
-        ('REST', lamp(webRest), null),
-      ]),
-      ('smabo-esp32', [
-        ws('esp32'),
-        ('REST', espRest, null),
-      ]),
-      (widget.compact ? tr('Extension') : tr('Extension (smabo-ros etc.)'), [
-        ws('ext'),
-        ('WebRTC', lamp(rtc.extVideoConnected), null),
-      ]),
-    ];
+    // (name, lamp, how many are connected — shown when known and not zero)
+    List<(String, _Lamp, int?)> lampsOf(String name) {
+      final mine = others.where((c) => c.name == name);
+      final ws = ('WebSocket', lamp(mine.isNotEmpty), mine.length);
+      if (name == 'smabo-web') {
+        return [ws, ('WebRTC', lamp(rtc.webVideoConnected), rtc.webVideoCount), ('REST', lamp(webRest), null)];
+      }
+      final rest = mine.any((c) => c.rest);
+      return [
+        ws,
+        if (mine.any((c) => c.reads.contains('/webrtc/offer'))) ('WebRTC', lamp(rtc.extVideoConnected), null),
+        // it has an API, and the last request it got was answered
+        if (rest || name == 'smabo-esp32')
+          ('REST', rest && hub.restLast(name)?.$2 == false ? _Lamp.failed : lamp(rest), null),
+      ];
+    }
+
+    final groups = [for (final n in names) (n, lampsOf(n))];
 
     if (widget.compact) {
       const small = TextStyle(color: Colors.white54, fontSize: 12);

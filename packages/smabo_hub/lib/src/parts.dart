@@ -9,15 +9,8 @@ library;
 class PartsSeen {
   bool _left = false, _right = false;
 
-  /// Its settings (`/config`) say the LiDAR is on; null: it did not say.
-  bool? lidarOn;
-
-  void onConfig(Map cfg) {
-    final modes = cfg['modes'];
-    if (modes is! Map) return;
-    if (modes['lidar'] is bool) lidarOn = modes['lidar'] as bool;
-    if (modes['encoder_drive'] != true) _left = _right = false; // what was plugged in then may be gone
-  }
+  /// It does not measure its wheels any more: what was plugged in then may be gone.
+  void forgetWheels() => _left = _right = false;
 
   void onWheelVel(Map msg) {
     bool turned(Object? v) => v is num && v != 0;
@@ -26,13 +19,14 @@ class PartsSeen {
   }
 }
 
-/// The parts in words. [scanning]: LiDAR data comes now. [wheelSensors]: the
+/// The parts in words. [sensors]: its distance sensors (the LiDAR too), and
+/// whether data comes from each now. [wheelSensors]: the
 /// robot measures its wheels now; null when it has none to tell about (it knows
 /// its own position). [servosSilent]: there are servos and they do not read
 /// their positions. [status]: the device's `GET /status`, or null.
 Map<String, String> partsInWords(
   Iterable<PartsSeen> seen, {
-  required bool scanning,
+  required Map<String, bool> sensors,
   required bool? wheelSensors,
   required bool servosSilent,
   Map? status,
@@ -43,20 +37,14 @@ Map<String, String> partsInWords(
       : counted || (enc is Map && enc[side] == true)
           ? 'counting'
           : 'has not counted yet (the wheel has not turned, or it is not connected)';
-  final on = seen.any((s) => s.lidarOn == true) || status?['lidar'] is bool;
-  final off = !on && seen.any((s) => s.lidarOn == false);
   return {
     if (status?['servo_driver'] is bool)
       'servo_driver': status!['servo_driver'] == true ? 'answers' : 'does not answer'
     else if (servosSilent)
       'servo_driver': 'unknown (the device cannot tell)',
-    'lidar': scanning
-        ? 'sending'
-        : on
-            ? 'on, but nothing comes from it'
-            : off
-                ? 'off'
-                : 'nothing comes from it (there is none, it is off or not connected)',
+    for (final MapEntry(:key, :value) in sensors.entries)
+      'distance_sensor $key': value ? 'sending' : 'nothing comes from it',
+    if (sensors.isEmpty) 'distance_sensors': 'none (the LiDAR too): there is none, or it is turned off',
     if (wheelSensors != null) ...{
       'encoder_left': wheel('left', seen.any((s) => s._left)),
       'encoder_right': wheel('right', seen.any((s) => s._right)),
