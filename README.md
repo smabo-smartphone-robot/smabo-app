@@ -98,7 +98,7 @@ flowchart LR
 ### 通信プロトコル
 
 アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090/app`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
-ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホのアドレスと自分の役割のパスでつなぎます（`ws://smabo-app.local:9090/esp32`・`/web`・`/ext`）。
+ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホのアドレスと決まったパスでつなぎます（`ws://smabo-app.local:9090/esp32`・`/web`。外部のプログラムは `/ros` など、好きな名前）。
 
 サーバーは、つないだパスで送り手を見分けます。トピック名は、送るときも受け取るときも同じです。
 
@@ -119,7 +119,7 @@ sequenceDiagram
   C->>S: /hello（プロトコル番号）
   S-->>C: /server/info
   C->>S: publish /imu/data など
-  S->>O: /imu/data を、送り手の役割で決まった相手へ
+  S->>O: /imu/data を、受け取りを申し込んだ相手へ
 ```
 
 

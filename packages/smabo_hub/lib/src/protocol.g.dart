@@ -2,18 +2,17 @@
 
 /// The server's view of the protocol: who publishes and reads what.
 class HubTables {
-  static const version = 5;
+  static const version = 6;
 
-  /// The WebSocket path of each role (`ext` = a program outside the phone, e.g. smabo-ros):
-  /// a client connects to `ws://<server>:9090<path>`, and the path is its role.
+  /// The WebSocket path of each fixed role: a client connects to
+  /// `ws://<server>:9090<path>`, and the path is its role.
   static const endpoints = <String, String>{
     'web': '/web',
     'app': '/app',
     'esp32': '/esp32',
-    'ext': '/ext',
   };
 
-  /// Canonical topics each role publishes.
+  /// Topics each fixed role publishes.
   static const publish = <String, Set<String>>{
     'web': {
       '/cmd_vel',
@@ -58,22 +57,9 @@ class HubTables {
       '/config_url',
       '/hello',
     },
-    'ext': {
-      '/cmd_vel',
-      '/joint_trajectory',
-      '/robot_face/expression',
-      '/robot_face/look_at',
-      '/speech/say',
-      '/speech_to_text',
-      '/webrtc/answer',
-      '/hello',
-      '/tools/list',
-      '/tools/result',
-      '/llm/prompt',
-    },
   };
 
-  /// Canonical topics each role reads.
+  /// Topics each fixed role reads.
   static const subscribe = <String, Set<String>>{
     'web': {
       '/odom',
@@ -121,46 +107,24 @@ class HubTables {
       '/ping',
       '/server/info',
     },
-    'ext': {
-      '/cmd_vel',
-      '/joint_trajectory',
-      '/robot_face/expression',
-      '/robot_face/look_at',
-      '/speech/say',
-      '/odom',
-      '/wheel_vels',
-      '/joint_states',
-      '/joint_info',
-      '/mobile_robot_info',
-      '/sensor_info',
-      '/scan',
-      '/range',
-      '/config',
-      '/imu/data',
-      '/gps/fix',
-      '/speech_to_text',
-      '/vision/detections',
-      '/vision/markers',
-      '/speech/audio',
-      '/webrtc/offer',
-      '/webrtc/ice_candidate',
-      '/speech/say/result',
-      '/robot_face/expression/result',
-      '/phone/config',
-      '/vision/config',
-      '/server/info',
-      '/tools/call',
-      '/tools/cancel',
-      '/tools/status',
-      '/llm/response',
-    },
   };
 
-  /// web and ext topics delivered to smabo-app (not the ESP32).
-  static const appTopics = <String>{
-    '/robot_face/expression',
-    '/robot_face/look_at',
-    '/speech/say',
+  /// Only the server says these (a device its own robot information).
+  static const serverOnly = <String>{
+    '/server/info',
+    '/joint_info',
+    '/mobile_robot_info',
+    '/sensor_info',
+    '/tools/call',
+    '/tools/cancel',
+    '/tools/status',
+    '/llm/response',
+  };
+
+  /// Between the server and smabo-app: no program outside sends or reads them.
+  static const internal = <String>{
+    '/camera/snapshot',
+    '/camera/snapshot/result',
   };
 
 }

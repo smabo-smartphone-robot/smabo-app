@@ -92,9 +92,9 @@ void main() {
     expect(topics(await w.drain()), contains('/odom'));
   });
 
-  test('the path is the role; another path cannot connect', () async {
+  test('the path is the role; one that is no name cannot connect', () async {
     final e = await esp32(hub);
-    for (final path in ['', 'robot', 'web/x']) {
+    for (final path in ['', 'web/x']) {
       await expectLater(WebSocket.connect('ws://127.0.0.1:${hub.port}/$path'), throwsA(isA<WebSocketException>()));
     }
     // a web connection stays web whatever it sends: an ESP32's topic does not reach the browsers as data

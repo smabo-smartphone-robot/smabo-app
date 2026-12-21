@@ -5,7 +5,7 @@
 ///
 /// --no-odom: do not work out /odom from /wheel_vels (as the app's "Compute odometry" off).
 /// --llm-config: where the LLM settings (smabo-web's Config tab, POST /llm/config)
-///   are kept; made readable by its owner only, as it holds the API key.
+///   and the hub's others (speech, tools) are kept; made readable by its owner only, as it holds the API key.
 ///   Without it the settings last until the hub stops.
 library;
 

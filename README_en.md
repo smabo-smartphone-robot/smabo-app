@@ -98,7 +98,7 @@ Smartphone (smabo-app)
 The parts of the app connect to the server inside the app (`ws://127.0.0.1:9090`) over WebSocket (rosbridge v2.0 compatible JSON).
 The ESP32, smabo-web and programs outside the phone connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
 
-The server tells who sent a message by the path each one connected to (`/app`, `/esp32`, `/web`, `/ext`). Topic names are the same when sent and when received.
+The server tells who sent a message by the path each one connected to (`/app`, `/esp32`, `/web`; for programs outside the phone any name, such as `/ros`). Topic names are the same when sent and when received.
 
 - Sends: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
 - Receives: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`

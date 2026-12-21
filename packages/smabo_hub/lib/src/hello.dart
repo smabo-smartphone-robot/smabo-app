@@ -15,6 +15,7 @@ class Hello {
   /// The same in both connections of a program that is a device and an extension.
   final String? program;
 
+
   factory Hello.parse(Map<String, dynamic> frame) {
     final d = frames.msgOf(frame);
     return Hello(d['protocol'] is int ? d['protocol'] as int : null,

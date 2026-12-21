@@ -49,10 +49,12 @@ Future<Hub> startHub({WebFiles? web}) async {
   return hub;
 }
 
-/// Connects as [role] and asks for every topic the role may read.
+/// Connects to the path [role] (a role, or a program's name) and asks
+/// for every topic the role reads; a program outside, for all but /ping.
 Future<TestWs> join(Hub hub, String role) async {
   final c = await TestWs.connect(hub.port, role);
-  for (final t in HubTables.subscribe[role]!) {
+  final all = {for (final r in HubTables.publish.values) ...r, ...HubTables.serverOnly, '/odom'}..remove('/ping');
+  for (final t in HubTables.subscribe[role] ?? all) {
     c.send({'op': 'subscribe', 'topic': t});
   }
   await Future<void>.delayed(const Duration(milliseconds: 20)); // the hub has taken them
@@ -79,7 +81,7 @@ Future<TestWs> app(Hub hub) async {
 }
 
 Future<TestWs> ext(Hub hub) async {
-  final c = await join(hub, 'ext');
+  final c = await join(hub, 'ros');
   c.send({'op': 'advertise', 'topic': '/vision/detections', 'type': 'vision_msgs/msg/Detection2DArray'});
   return c;
 }

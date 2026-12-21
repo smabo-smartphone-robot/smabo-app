@@ -41,12 +41,10 @@ void main() {
     await e.drain();
     await arm.drain();
 
+    // as it is, every device gets a command
     w.send(pub('/joint_trajectory', servo(['elbow'])));
     expect(topics(await arm.drain()), contains('/joint_trajectory'));
-    expect(topics(await e.drain()), isNot(contains('/joint_trajectory')));
-    w.send(pub('/joint_trajectory', servo(['neck'])));
     expect(topics(await e.drain()), contains('/joint_trajectory'));
-    expect(topics(await arm.drain()), isNot(contains('/joint_trajectory')));
 
     await w.drain();
     await arm.close();
@@ -64,23 +62,13 @@ void main() {
     expect(jointNames(await w.drain()), ['elbow']);
   });
 
-  test('/cmd_vel goes only to the device that says it is the base', () async {
+  test('only the wheels of the device that says it is the base make the position', () async {
     final w = await web(hub), e = await esp32(hub), base = await esp32(hub);
     e.send(said('/config', config()));
     base.send(said('/mobile_robot_info', {'enabled': true, 'measured': true}));
     await w.drain();
-    await e.drain();
-    await base.drain();
-    w.send(pub('/cmd_vel', cmd(0.1)));
-    expect(topics(await base.drain()), contains('/cmd_vel'));
-    expect(topics(await e.drain()), isNot(contains('/cmd_vel')));
-    // the wheels of the other device do not make the robot's position
     e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
     expect(topics(await w.drain()), isNot(contains('/odom')));
-    await base.close();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    w.send(pub('/cmd_vel', cmd(0.1)));
-    expect(topics(await e.drain()), contains('/cmd_vel'));
   });
 
   test('a program that is a device and an extension does not hear itself; others do', () async {
@@ -94,34 +82,14 @@ void main() {
     expect(topics(await me.drain()), isNot(contains('/joint_states')));
   });
 
-  test('a person driving comes before another program, which goes on a second later', () async {
+  test('no one comes first: a browser and another program both reach the robot', () async {
     final w = await web(hub), x = await ext(hub), e = await esp32(hub);
     await e.drain();
-    x.send(pub('/cmd_vel', cmd(0.2)));
-    expect(topics(await e.drain()), contains('/cmd_vel'));
     w.send(pub('/cmd_vel', cmd(0.1)));
     await e.drain();
     x.send(pub('/cmd_vel', cmd(0.2)));
-    expect(topics(await e.drain()), isNot(contains('/cmd_vel')));
-    x.send(pub('/cmd_vel', cmd(0))); // a stop always goes through
-    expect(topics(await e.drain()), contains('/cmd_vel'));
-    await Future<void>.delayed(Hub.handFirst);
-    x.send(pub('/cmd_vel', cmd(0.2)));
-    expect(topics(await e.drain()), contains('/cmd_vel'));
-  });
-
-  test('a person moving the arm comes before another program the same way', () async {
-    final w = await web(hub), x = await ext(hub), e = await esp32(hub);
-    final arm = {'joint_names': ['elbow'], 'points': []};
-    await e.drain();
-    w.send(pub('/joint_trajectory', arm));
-    await e.drain();
-    x.send(pub('/joint_trajectory', arm));
-    x.send(pub('/cmd_vel', cmd(0.2))); // the person did not drive: this goes on
-    expect(topics(await e.drain()), ['/cmd_vel']);
-    await Future<void>.delayed(Hub.handFirst);
-    x.send(pub('/joint_trajectory', arm));
-    expect(topics(await e.drain()), contains('/joint_trajectory'));
+    x.send(pub('/joint_trajectory', servo(['elbow'])));
+    expect(topics(await e.drain()), ['/cmd_vel', '/joint_trajectory']);
   });
 
   test('the LLM\'s drive ends when the base leaves, also with another device there', () async {
