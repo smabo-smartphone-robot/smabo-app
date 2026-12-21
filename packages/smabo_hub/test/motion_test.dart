@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:smabo_hub/smabo_hub.dart';
-import 'package:smabo_hub/src/parts.dart';
 import 'package:test/test.dart';
 
+import 'esp32_info.dart';
 import 'helpers.dart';
 
 Map<String, dynamic> data(Map<String, dynamic> frame) =>
@@ -57,7 +57,7 @@ class FakeRobot {
 
 Future<FakeRobot> robot(Hub hub, {Map<String, dynamic>? cfg, bool follows = true}) async {
   final c = await esp32(hub);
-  c.send(pub('/config', {'data': jsonEncode(cfg ?? config())}));
+  describe(c, cfg ?? config());
   for (var i = 0; i < 100 && hub.llm.tools.motion.driveMode == null; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
@@ -116,17 +116,17 @@ void main() {
       expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.movesNotAllowed);
       hub.llm.tools.permissions.allowMotion = true;
       expect(await names(), ['say', 'set_expression', 'get_status', 'move', 'turn', 'move_servo', 'stop']);
-      tools().motion.onMobileRobot(MobileRobot.fromEsp32(config(drive: 'off')));
+      tools().motion.onMobileRobot(MobileRobot.parse(mobileInfo(config(drive: 'off'))));
       expect(await names(), ['say', 'set_expression', 'get_status', 'move_servo', 'stop']);
       expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.driveOff);
       final off = config(drive: 'off', servos: false);
       tools().motion
-        ..onMobileRobot(MobileRobot.fromEsp32(off))
-        ..onJoints(JointList.fromEsp32(off));
+        ..onMobileRobot(MobileRobot.parse(mobileInfo(off)))
+        ..onJoints(JointList.parse(jointInfo(off))!);
       expect(await names(), ['say', 'set_expression', 'get_status']);
       await r.close();
-      await until(() => hub.count('esp32') == 0);
-      expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.esp32NotConnected);
+      await until(() => !hub.robot.connected);
+      expect((await call('move', {'distance_m': 0.1})).reason, ToolReason.noRobot);
     });
 
     test('out of range is refused before anything moves', () async {
@@ -200,7 +200,7 @@ void main() {
       w.send(pub('/cmd_vel', {'linear': {'x': 0}, 'angular': {'z': 0}}));
       expect((await going).reason, ToolReason.stopped);
       await until(() => r.still);
-      expect(hub.control.holder, isNull);
+      expect(hub.operators.driving, isFalse);
       await w.close();
       await r.close();
     });
@@ -225,7 +225,7 @@ void main() {
       going = call('move', {'distance_m': 1});
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await r.close();
-      expect((await going).reason, ToolReason.esp32NotConnected);
+      expect((await going).reason, ToolReason.noRobot);
     });
 
     test('turning the LLM off ends only what the conversation started', () async {
@@ -338,7 +338,6 @@ void main() {
 
     Future<TestWs> appWithCamera() async {
       final a = await app(hub);
-      await until(() => hub.count('app') == 1);
       Timer.periodic(const Duration(milliseconds: 10), (t) {
         if (a.closed.isCompleted) return t.cancel();
         final i = a.inbox.indexWhere((f) => f['topic'] == '/camera/snapshot');
@@ -402,37 +401,32 @@ void main() {
     // it has not said where its REST API is (or has no /status): told from what it sends
     var parts = (await status())['parts'] as Map;
     expect(parts['servo_driver'], startsWith('unknown'));
-    expect(parts['lidar'], startsWith('nothing comes'));
+    expect(parts['distance_sensors'], startsWith('none'));
     expect(parts['encoder_left'], contains('has not counted'));
     r.c.send(pub('/scan', {'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0]}));
     r.c.send(pub('/wheel_vels', {'left': 0, 'right': 0.05, 'dt': 0.1}));
     await until(() => hub.llm.tools.senses.scanning);
     await Future<void>.delayed(const Duration(milliseconds: 30));
     parts = (await status())['parts'] as Map;
-    expect(parts['lidar'], 'sending');
+    expect(parts['distance_sensor lidar'], 'sending');
     expect(parts['encoder_left'], contains('has not counted'));
     expect(parts['encoder_right'], 'counting');
-    // its settings say the LiDAR is off; turned on again, nothing has come yet
-    r.c.send(pub('/config', {'data': jsonEncode({'modes': {'encoder_drive': false, 'lidar': false}})}));
+    // it does not measure its wheels any more
+    describe(r.c, config(drive: 'off'));
     await until(() => hub.llm.tools.motion.driveMode == 'off');
     parts = (await status())['parts'] as Map;
     expect((parts['encoder_left'], parts['encoder_right']), ('off', 'off'));
     await r.close();
   });
 
-  test('the LiDAR in words: the data first, then the settings', () {
-    String lidar(bool scanning, bool? on, [Map? status]) => partsInWords(
-          [PartsSeen()..lidarOn = on],
-          scanning: scanning,
-          wheelSensors: null,
-          servosSilent: false,
-          status: status,
-        )['lidar']!;
-    expect(lidar(true, null), 'sending');
-    expect(lidar(false, true), 'on, but nothing comes from it');
-    expect(lidar(false, false), 'off');
-    expect(lidar(false, null), startsWith('nothing comes'));
-    expect(lidar(false, null, {'lidar': true}), 'on, but nothing comes from it');
+  test('a distance sensor it said it has, in words', () async {
+    final r = await robot(hub, cfg: {...config(), 'modes': {'lidar': true}, 'lidar': {'frame_id': 'laser'}});
+    Future<Map> parts() async => (jsonDecode((await call('get_status')).text) as Map)['parts'] as Map;
+    expect((await parts())['distance_sensor laser'], 'nothing comes from it');
+    r.c.send(pub('/scan', {'header': {'frame_id': 'laser'}, 'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0]}));
+    await until(() => hub.llm.tools.senses.scanning);
+    expect((await parts())['distance_sensor laser'], 'sending');
+    await r.close();
   });
 
   test('get_status tells which parts answer', () async {
@@ -448,11 +442,10 @@ void main() {
     });
     final r = await robot(hub);
     Future<Map> status() async => jsonDecode((await call('get_status')).text) as Map;
-    r.c.send(pub('/config_url', {'data': 'http://127.0.0.1:${http.port}'}));
-    await until(() => hub.deviceUrl('esp32') != null);
+    r.c.send(hello('mine', port: http.port));
+    await until(() => hub.deviceUrl('mine') != null);
     final s = await status();
     expect(s['parts']['servo_driver'], 'answers');
-    expect(s['parts']['lidar'], contains('nothing comes'));
     expect(s['parts']['encoder_left'], 'counting');
     expect(s['parts']['encoder_right'], contains('has not counted'));
     expect(s['drive'], 'encoder');

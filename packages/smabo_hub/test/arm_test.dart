@@ -4,10 +4,11 @@ import 'dart:math' as math;
 import 'package:smabo_hub/smabo_hub.dart';
 import 'package:test/test.dart';
 
+import 'esp32_info.dart';
 import 'helpers.dart';
 import 'motion_test.dart' show robot, data;
 
-final arm = ArmShape.smabo;
+final arm = smaboArm;
 Map<String, Joint> joints([double limit = math.pi / 2]) =>
     {for (final n in arm.joints) n: Joint(n, min: -limit, max: limit)};
 Map<String, double> at(double a, double b, double c) => {'arm_joint_1': a, 'arm_joint_2': b, 'arm_joint_3': c};
@@ -99,9 +100,8 @@ void main() {
     });
   });
 
-  test('the list of joints: smabo\'s arm is known by its joints, another is not; merged with its device', () {
-    expect(JointList.fromEsp32(armConfig()).arms.single.name, 'arm');
-    expect(JointList.fromEsp32(armConfig(extra: true)).arms, isEmpty);
+  test('the list of joints: an arm is merged with its device', () {
+    expect(JointList.parse(jointInfo(armConfig()))!.arms.single.name, 'arm');
     final own = JointList.parse({
       'joints': [{'name': 'a', 'min': -1, 'max': 1}],
       'arms': [
@@ -109,7 +109,7 @@ void main() {
         {'name': 'y', 'steps': [{'xyz': [0, 0, 1], 'joint': 'not there'}]},
       ],
     })!;
-    expect([for (final a in JointList.merge([own, JointList.fromEsp32(armConfig())]).arms) a.name], ['x', 'arm']);
+    expect([for (final a in JointList.merge([own, JointList.parse(jointInfo(armConfig()))!]).arms) a.name], ['x', 'arm']);
     expect(JointList.parse({'joints': []})!.toJson().containsKey('arms'), isFalse);
   });
 
@@ -166,7 +166,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(((r.servo.last['points'] as List).first['positions'] as List).single, closeTo(math.pi * 0.3, 1e-6));
       expect((await call(BuiltinTools.getStatus, {})).text, contains('"gripper_open_percent":80'));
-      r.c.send(pub('/config', {'data': '{"modes":{"servos":true},"servos":{"joints":{"arm_joint_1":{}}}}'}));
+      describe(r.c, {'modes': {'servos': true}, 'servos': {'joints': {'arm_joint_1': {}}}});
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(await names(), isNot(contains(MotionTools.moveArm)));
       expect((await call(MotionTools.moveArm, {'up_m': 0.01})).reason, ToolReason.noArm);

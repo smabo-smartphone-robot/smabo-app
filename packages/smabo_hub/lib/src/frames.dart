@@ -16,10 +16,6 @@ Map<String, int> stamp([DateTime? now]) {
 String pub(String topic, Map<String, dynamic> msg) =>
     jsonEncode({'op': 'publish', 'topic': topic, 'msg': msg});
 
-/// Connection notice for smabo-web, e.g. ESP32 connected (total=1).
-String notice(String source, String event, int total) =>
-    jsonEncode({'op': 'notice', 'source': source, 'event': event, 'total': total});
-
 /// The message of a publish frame; `{}` when there is none.
 Map<String, dynamic> msgOf(Map<String, dynamic> frame) {
   final msg = frame['msg'];
@@ -33,7 +29,7 @@ String? textOf(Map msg, String key) {
   return v is String && v.isNotEmpty ? v : null;
 }
 
-/// The settings topics (`/config`, `/phone/config`, `/vision/config`):
+/// A settings topic (`/vision/config`):
 /// `msg.data` of a std_msgs/String publish frame, parsed as a JSON object.
 /// Anything else gives `{}`.
 Map<String, dynamic> dataJson(Map<String, dynamic> frame) {

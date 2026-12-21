@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:smabo_hub/smabo_hub.dart';
 import 'package:test/test.dart';
 
+import 'esp32_info.dart';
 import 'helpers.dart';
 
 /// One turn of a LiDAR: [at] gives the distance for an angle (deg, left positive).
@@ -126,16 +127,8 @@ void main() {
       expect(o.look(forward: true).by, isEmpty);
     });
 
-    test('where the sensors sit, from the ESP32\'s settings', () {
-      final got = Mount.fromEsp32(config(lidar: true, sensors: {
-        'front': {'driver': 'tof', 'x': 0.07, 'yaw_deg': 90},
-        'off': {'driver': 'tof', 'enabled': false},
-        'bad': 3,
-      }));
-      expect([for (final m in got) m.name], ['laser', 'front']);
-      expect(got.last.yaw, closeTo(math.pi / 2, 1e-9));
-      expect(Mount.fromEsp32({}), isEmpty);
-      expect(Mount.parse({'sensors': [got.last.toJson(), 1, {}]})!.single.x, 0.07);
+    test('where the sensors sit, as a device says it', () {
+      expect(Mount.parse({'sensors': [{'name': 'front', 'x': 0.07}, 1, {}]})!.single.x, 0.07);
       expect(Mount.parse({}), isNull);
     });
   });
@@ -150,7 +143,7 @@ void main() {
     Future<ToolResult> call(String tool, Map<String, dynamic> args) => hub.llm.tools.call(tool, args, caller: 'test');
     Future<Robot> robot(Map<String, Map<String, dynamic>> Function(double x) tell, {Map<String, dynamic>? cfg}) async {
       final c = await esp32(hub);
-      c.send(pub('/config', {'data': jsonEncode(cfg ?? config())}));
+      describe(c, cfg ?? config());
       final r = Robot(c, tell);
       await Future<void>.delayed(const Duration(milliseconds: 150));
       return r;
@@ -204,9 +197,8 @@ void main() {
           ];
       final w = await web(hub), a = await app(hub), e = await esp32(hub);
       await w.drain();
-      final cfg = pub('/config', {'data': jsonEncode(config(lidar: true))});
-      e.send(cfg);
-      e.send(cfg);
+      describe(e, config(lidar: true));
+      describe(e, config(lidar: true));
       expect(sent(await w.drain()).single['sensors'], [{'name': 'laser', 'x': 0.0, 'y': 0.0, 'yaw': 0.0}]);
       final pi = await esp32(hub); // a computer with only a sensor
       pi.send(pub('/sensor_info', {'sensors': [{'name': 'door', 'x': 0.1}]}));

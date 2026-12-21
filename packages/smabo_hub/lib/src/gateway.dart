@@ -1,7 +1,8 @@
 /// The hub's HTTP API for smabo-web: the device relay, so a browser needs
-/// only the hub's address to change the ESP32's and the phone's settings.
+/// only the hub's address to change the settings of whatever is connected.
 ///
-///   *      /devices/{app|esp32}/{path} forwarded to that device's REST API
+///   *      /devices/{name}/{path} forwarded to the REST API of the client of that name
+///            (its /hello; it runs where the client connects from)
 library;
 
 import 'dart:async';
@@ -12,7 +13,6 @@ import 'package:archive/archive.dart';
 
 import 'hub.dart';
 
-const deviceRoles = ['app', 'esp32'];
 const relayTimeout = Duration(seconds: 5);
 const _forwardRequestHeaders = ['content-type', 'accept'];
 
@@ -59,14 +59,10 @@ class Gateway {
   // ── device relay ─────────────────────────────────────────────────────────
   Future<void> _relay(HttpRequest req) async {
     final seg = req.uri.pathSegments;
-    final role = seg.length > 1 ? seg[1] : '';
-    if (!deviceRoles.contains(role)) {
-      throw _HttpError(404, 'no_device', "Devices are 'app' and 'esp32'");
-    }
-    final base = hub.deviceUrl(role);
+    final name = seg.length > 1 ? seg[1] : '';
+    final base = hub.deviceUrl(name);
     if (base == null) {
-      final label = role == 'app' ? 'phone' : 'ESP32';
-      throw _HttpError(504, 'device_offline', 'The $label is not connected to the hub');
+      throw _HttpError(504, 'device_offline', 'No "$name" with a REST API is connected to the hub');
     }
     final tail = seg.skip(2).join('/');
     var url = '${base.replaceAll(RegExp(r'/+$'), '')}/$tail';
@@ -87,12 +83,12 @@ class Gateway {
       if (ct != null) req.response.headers.set('content-type', ct);
       req.response.add(bytes);
       await req.response.close();
-      hub.restRelayed(role, true);
+      hub.restRelayed(name, true);
     } on _HttpError {
       rethrow;
     } catch (e) {
       hub.log('relay to $url failed: $e');
-      hub.restRelayed(role, false);
+      hub.restRelayed(name, false);
       throw _HttpError(504, 'device_unreachable', 'The device did not answer');
     }
   }

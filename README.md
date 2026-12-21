@@ -97,13 +97,13 @@ flowchart LR
 
 ### 通信プロトコル
 
-アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090/app`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
-ESP32・smabo-web・外部のプログラムは、同じサーバーにスマホのアドレスと決まったパスでつなぎます（`ws://smabo-app.local:9090/esp32`・`/web`。外部のプログラムは `/ros` など、好きな名前）。
+アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
+ESP32・smabo-web・自分で作ったプログラムは、同じサーバーにスマホのアドレスでつなぎます（`ws://smabo-app.local:9090`）。
 
-サーバーは、つないだパスで送り手を見分けます。トピック名は、送るときも受け取るときも同じです。
+サーバーは、届いたトピックを、`subscribe` で申し込んだ相手に配ります。トピック名は、送るときも受け取るときも同じです。
 
-- 送信: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/phone/config_url`, `/speech/say/result`, `/robot_face/expression/result`
-- 受信: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/webrtc/answer`
+- 送信: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/vision/config`, `/speech/say/result`, `/robot_face/expression/result`
+- 受信: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/vision/config/set`, `/webrtc/answer`
 - 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
 
 カメラ映像は WebSocket ではなく WebRTC で送ります（シグナリングだけサーバーを通る）。
@@ -115,9 +115,9 @@ sequenceDiagram
   participant C as クライアント（ESP32・smabo-web・アプリの各部分など）
   participant S as サーバー（smabo_hub :9090）
   participant O as ほかのクライアント
+  S-->>C: /server/info（プロトコル番号）
   C->>S: advertise（送るトピック）・subscribe（受けるトピック）
-  C->>S: /hello（プロトコル番号）
-  S-->>C: /server/info
+  C->>S: /hello（名前・版・プロトコル番号）
   C->>S: publish /imu/data など
   S->>O: /imu/data を、受け取りを申し込んだ相手へ
 ```
@@ -131,7 +131,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 |---|---|
 | `GET /config` | 設定全体（JSON） |
 | `POST /config` | 一部だけの JSON を送ると、その項目だけ変える。返事は `{"ok": true, "ignored": [...]}`（知らない項目・読み取り専用の項目・型の違う値は無視して返す） |
-| `/phone/config_url` | `http://<スマホのIP>:8081`。接続時と 5 秒ごと |
+| `/hello` の `http_port` | この API の番号（8081）。サーバーの `/devices/smabo-app/…` から、この API に届く |
 | `/phone/config` | 設定全体（JSON 文字列）。接続時と、変わるたび（アプリの設定画面で変えても、REST で変えても） |
 
 ```json
@@ -149,19 +149,19 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 }
 ```
 
-`http`・`app` と表情の一覧は読み取り専用です。`send_*` は外部のプログラムに送るものです（スマホで音声認識をするときに `send_audio` も使えるのは、録音を文字にできる Android 13 以上だけです。iPhone と Android 12 以前では、文字を優先して音声は送りません）。音声認識をする場所だけは、ハブの `/speech/config` にあります（下の「音声認識」）。中身は `lib/core/models/phone_config.dart`、サーバーは `lib/services/config_server.dart`。
+`http`・`app` と表情の一覧は読み取り専用です。`send_*` は外部のプログラムに送るものです（スマホで音声認識をするときに `send_audio` も使えるのは、録音を文字にできる Android 13 以上だけです。iPhone と Android 12 以前では、文字を優先して音声は送りません）。音声認識をする場所だけは、サーバーの `/speech/config` にあります（下の「音声認識」）。中身は `lib/core/models/phone_config.dart`、サーバーは `lib/services/config_server.dart`。
 
 #### 音声認識
 
-話した言葉を文字にする場所を、smabo-web の「設定」タブの「スマホ (smabo-app)」→「音声」で選べます（ハブの `GET/POST /speech/config`）。LLM のオン・オフに関係なく動きます。
+話した言葉を文字にする場所を、smabo-web の「設定」タブの「スマホ (smabo-app)」→「音声」で選べます（サーバーの `GET/POST /speech/config`）。LLM のオン・オフに関係なく動きます。
 
 | 場所（`source`） | 流れ |
 |---|---|
 | スマホ（`phone`、既定） | OS の音声認識で文字にします（無料） |
-| 外部サービス（`api`） | ウェイクワードのあとの言葉をスマホが録音し、ハブが OpenAI の `/audio/transcriptions` と同じ形の API に送ります（`url`・`model`・`api_key`）。有料のサービスでは、LLM がオフでも、話しかけるたびに料金がかかります |
+| 外部サービス（`api`） | ウェイクワードのあとの言葉をスマホが録音し、サーバーが OpenAI の `/audio/transcriptions` と同じ形の API に送ります（`url`・`model`・`api_key`）。有料のサービスでは、LLM がオフでも、話しかけるたびに料金がかかります |
 | 機能拡張に送る（`extension`） | 録音を `/speech/audio` で `id` を付けて機能拡張に送り、機能拡張が同じ `id` で `/speech_to_text` に返します（60 秒以内に 1 回。失敗は `error`）。機能拡張がつながっていない間はスマホで認識し、その文字は LLM に渡しません |
 
-- 文字になったら、ハブが 2 つに分けます: `/speech_to_text`（smabo-web と機能拡張へのお知らせ）と、LLM の会話（LLM がオンのとき）。機能拡張が `/speech_to_text` を `/llm/prompt` に送り直すと、LLM が 2 回答えます
+- 文字になったら、サーバーが 2 つに分けます: `/speech_to_text`（smabo-web と機能拡張へのお知らせ）と、LLM の会話（LLM がオンのとき）。機能拡張が `/speech_to_text` を `/llm/prompt` に送り直すと、LLM が 2 回答えます
 - LLM に渡すのは、選んだ場所で認識した文字だけです
 - 言語は、どの場所でも `voice.stt_locale` です。API キーの扱いは、LLM のキーと同じです
 
@@ -186,13 +186,13 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 ### LLM と MCP
 
-ハブ（`packages/smabo_hub`）には、LLM を使うための 3 つの部品があります。スマホの中のハブでも、PC で動かすハブ（`dart run smabo_hub`）でも同じです。
+サーバー（`packages/smabo_hub`）には、LLM を使うための 3 つの部品があります。スマホの中のサーバーでも、PC で動かすサーバー（`dart run smabo_hub`）でも同じです。
 
 - **ツールの層**: LLM に使わせるツールは、すべてここを通ります。ツールがあるか・引数が形に合うかを確かめ、記録してから実行し、結果を返します。smabo 自身のツールは、下の一覧のとおりです。機能拡張が足したツールも、同じ層を通ります
 - **会話ホスト**: 聞いたことや文字で送られたことを LLM に渡し、LLM が選んだツールをツールの層で実行し、返事を読み上げます。毎回の答えは `/llm/response` で smabo-web と機能拡張に届きます。既定はオフです。呼びすぎを防ぐため、答えるのは 1 分に 10 回までで、順番待ちは 3 つまでです（超えた分は `ok: false` で返します）
-- **MCP サーバー**: ハブと同じポートの `/mcp`（Streamable HTTP）。Claude Code・Gemini CLI・LM Studio などの外の LLM のホストから、同じツールを使えます
+- **MCP サーバー**: smabo のサーバーと同じポートの `/mcp`（Streamable HTTP）。Claude Code・Gemini CLI・LM Studio などの外の LLM のホストから、同じツールを使えます
 
-**MCP のツールの一覧**（ハブが持つもの。会話ホストの LLM も、`say` のほかは同じツールを使います。LLM の返事はそのまま読み上げるので、`say` は見せません）
+**MCP のツールの一覧**（サーバーが持つもの。会話ホストの LLM も、`say` のほかは同じツールを使います。LLM の返事はそのまま読み上げるので、`say` は見せません）
 
 | ツール | 引数 | 内容 | 使えるとき |
 |---|---|---|---|
@@ -213,15 +213,15 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 アームが 2 つ以上あるときは、`move_arm`・`set_gripper` に `arm`（どのアームか）も要ります。smabo-ros をつなぐと増えるツールは、[smabo-ros の README](https://github.com/smabo-smartphone-robot/smabo-ros#readme) の「LLM のツール」にあります。
 
-設定は smabo-web の「設定」タブの「LLM（会話と MCP）」で変えます（ハブの `GET/POST /llm/config`）。項目のまとまりごとに「保存」で確定し、必須項目が空なら保存できません。オン・オフは、smabo-app の顔の画面の「LLM」ボタンでも切り替えられます。
+設定は smabo-web の「設定」タブの「LLM（会話と MCP）」で変えます（サーバーの `GET/POST /llm/config`）。項目のまとまりごとに「保存」で確定し、必須項目が空なら保存できません。オン・オフは、smabo-app の顔の画面の「LLM」ボタンでも切り替えられます。
 
 | 項目 | 内容 |
 |---|---|
 | 種類 | OpenAI 互換（OpenAI、Gemini の OpenAI 互換のアドレス、Ollama、LM Studio など）か Claude（Messages API） |
-| アドレス・モデル・API キー | 例: Ollama なら `http://<PC>:11434/v1`。API キーはハブに保存し、読み出しでは返しません（設定済みかどうか `api_key_set` と、どのキーかを見分けるための末尾 4 文字 `api_key_hint` だけ。12 文字未満のキーでは末尾も出しません）。アドレスを別のサーバーに変えると、保存済みのキーは消えます（別のサーバーにキーを送らないため） |
+| アドレス・モデル・API キー | 例: Ollama なら `http://<PC>:11434/v1`。API キーはサーバーに保存し、読み出しでは返しません（設定済みかどうか `api_key_set` と、どのキーかを見分けるための末尾 4 文字 `api_key_hint` だけ。12 文字未満のキーでは末尾も出しません）。接続先のアドレスを別のものに変えると、保存済みのキーは消えます（別の相手にキーを送らないため） |
 | 試す | `POST /llm/test`。短い会話と `get_status` の呼び出しを試します |
 
-**ツールに許可すること**: 「設定」タブの「LLM・MCP に許可すること」で変えます（ハブの `GET/POST /tools/config`）。LLM と MCP サーバーの両方に効き、LLM をオフにしても変わりません。
+**ツールに許可すること**: 「設定」タブの「LLM・MCP に許可すること」で変えます（サーバーの `GET/POST /tools/config`）。LLM と MCP サーバーの両方に効き、LLM をオフにしても変わりません。
 
 | 項目 | 内容 |
 |---|---|
@@ -229,7 +229,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 | カメラを見る（`allow_camera`） | 既定はオフ。オンで、アプリのカメラもオンの間だけ `look` を使えます。画像処理もオンなら `get_detections` も使えます |
 | 位置を知る（`allow_location`） | 既定はオフ。オンで、アプリの GPS もオンの間だけ `get_location` を使えます |
 
-**体を動かすときの決まり**（LLM の外、ハブの中で守ります）
+**体を動かすときの決まり**（LLM の外、サーバーの中で守ります）
 
 - 1 回に 1 m・360° まで。速さは 0.15 m/s・1.0 rad/s、サーボは 60°/s と関節の範囲まで。動かすツールは一度に 1 つだけです
 - 距離と角度は車輪のエンコーダーで測ります。なければ時間から見積もり、結果にもそう書きます
@@ -252,17 +252,17 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 - 位置のほかは、2.5 秒より古いデータは使わず、読めない理由を返します
 - 小さな LLM（例: Ollama の `qwen2.5:7b`）は、ツールを呼ばずに、調べたような距離や場所を答えることがあります。答えを安全の判断に使わないでください
 
-**接続状態**: `get_status` は、LiDAR とエンコーダーの状態も返します。ハブに届いているデータから判断するので、ESP32 以外のロボットでも使えます。サーボの基板の状態は、ESP32 に `GET /status` があるときだけわかります（ないときは「わからない」と返します）。サーボとモーターは信号を返さないので、つながっているかはわかりません。
+**接続状態**: `get_status` は、LiDAR とエンコーダーの状態も返します。サーバーに届いているデータから判断するので、ESP32 以外のロボットでも使えます。サーボの基板の状態は、ESP32 に `GET /status` があるときだけわかります（ないときは「わからない」と返します）。サーボとモーターは信号を返さないので、つながっているかはわかりません。
 
-**API キーの保存**: スマホでは Android の Keystore・iOS の Keychain で暗号化して保存します。PC のハブではファイル（持ち主だけが読める権限）です。
+**API キーの保存**: スマホでは Android の Keystore・iOS の Keychain で暗号化して保存します。PC のサーバーではファイル（持ち主だけが読める権限）です。
 
 外の LLM のホストのつなぎ方（Claude Code の例）:
 
 ```bash
-claude mcp add --transport http smabo http://<ハブのアドレス>:9090/mcp
+claude mcp add --transport http smabo http://<サーバーのアドレス>:9090/mcp
 ```
 
-Claude Desktop・claude.ai のカスタムコネクタは Anthropic のクラウドからつなぐので、LAN の中のハブには直接は届きません。
+Claude Desktop・claude.ai のカスタムコネクタは Anthropic のクラウドからつなぐので、LAN の中のサーバーには直接は届きません。
 
 **文字で話しかける**: 声を通さずに、文字を会話ホストに送れます。答えは声で話すのと同じ会話の続きになります。
 
@@ -272,7 +272,7 @@ Claude Desktop・claude.ai のカスタムコネクタは Anthropic のクラウ
 
 **機能拡張のツール**: スマホの外のプログラム（smabo-ros など）は、`/tools/list` にツールの一覧（`smabo_interfaces/ToolList`。中身は MCP のツールの定義と同じ）を送って、ツールを足せます。結果は `/tools/status` に、一覧に付けた `id` と一緒に届きます。呼ばれると `/tools/call` が届くので、同じ id で `/tools/result` に結果を返します。切れると、そのツールは消えます。途中でやめるときは `/tools/cancel` が届きます。くわしくは smabo-protocol の README を見てください。
 
-PC でハブを動かすときは、`--llm-config <ファイル>` で設定を保存する場所を指定します（持ち主だけが読める権限で作ります）。
+PC でサーバーを動かすときは、`--llm-config <ファイル>` で設定を保存する場所を指定します（持ち主だけが読める権限で作ります）。
 
 ### 接続の制限
 
@@ -390,5 +390,5 @@ Android・iOS の欄に問題がないことを確認します。
 
 ## バージョンと互換性
 
-ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。プロトコル番号の決まりは
+ほかの smabo リポジトリとは、プロトコル番号が同じものどうしで組み合わせます。版の番号がそろっている必要はありません。決まりは
 [smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#バージョンと互換性) にあります。

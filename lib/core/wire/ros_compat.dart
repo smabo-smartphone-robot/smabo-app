@@ -51,27 +51,25 @@ class RosTopics {
   /// The phone's settings tree as JSON (std_msgs/String), after every change.
   static const phoneConfig = '/phone/config';
 
-  /// `http://<phone ip>:8081`, the REST settings API (std_msgs/String, every 5 s).
-  static const phoneConfigUrl = '/phone/config_url';
-
   // --- protocol check ---
-  /// Sent once per connect: the protocol number and the version (smabo_interfaces/Hello).
+  /// Who this is (smabo_interfaces/Hello): sent on connecting, and again when the REST port opens.
   static const hello = '/hello';
 
   /// The server's protocol number and version (smabo_interfaces/ServerInfo).
   static const serverInfo = '/server/info';
+
+  /// Who is connected to the server and what they read (smabo_interfaces/ServerClients).
+  static const serverClients = '/server/clients';
 }
 
 /// What the app exchanges with the server, and how it introduces itself.
 ///
 /// The app connects to the server (smabo_hub, inside this app) at
-/// `ws://<server>:9090/app`: the path tells the server who it is. On connect
-/// it advertises what it publishes and subscribes to what it reads (a
-/// rosbridge handshake). The tables are generated from smabo-protocol
+/// `ws://<server>:9090`. On connect it advertises what it publishes,
+/// subscribes to what it reads (a rosbridge handshake) and gives its name. The tables are generated from smabo-protocol
 /// (protocol.g.dart).
 class RosProtocol {
-  /// The WebSocket path of the app's role.
-  static const endpoint = ProtocolTables.endpoint;
+  static const clientName = 'smabo-app';
 
   /// smabo-app's protocol number for these tables; sent on [RosTopics.hello]
   /// and compared with the server's [RosTopics.serverInfo].
@@ -83,13 +81,24 @@ class RosProtocol {
   /// Canonical topics the app reads, with types.
   static const subscribe = ProtocolTables.subscribe;
 
-  /// The `/hello` message body.
-  static Map<String, dynamic> helloMsg() =>
-      {'protocol': version, 'client': 'smabo-app', 'version': appVersion};
+  /// The `/hello` message body; [httpPort]: where the REST settings API listens (0: not yet).
+  static Map<String, dynamic> helloMsg({int httpPort = 0}) =>
+      {'client': clientName, 'version': appVersion, 'protocol': version, 'http_port': httpPort};
 
-  /// Whether a program outside the phone (an extension) is connected:
-  /// `/server/info` `ext`.
-  static bool serverInfoExtension(Map<String, dynamic> info) => info['ext'] == true;
+  /// Who among `/server/clients` reads [topic]: the one that came last, as a key
+  /// that tells it from the others, or null when nobody does.
+  static String? readerOf(String topic, Map<String, dynamic> msg) {
+    String? found;
+    num latest = -1;
+    for (final c in (msg['clients'] as List? ?? const []).whereType<Map>()) {
+      final since = c['since'] is num ? c['since'] as num : 0;
+      if ((c['reads'] as List? ?? const []).contains(topic) && since >= latest) {
+        latest = since;
+        found = '${c['name']} ${c['addr']} $since';
+      }
+    }
+    return found;
+  }
 
   /// A warning when `/server/info` names another protocol number, else null.
   static String? serverInfoWarning(Map<String, dynamic> info) {

@@ -69,9 +69,18 @@ class Senses {
     _seenAt = _clock();
   }
 
-  void onAppGone() {
-    _config = _detections = _fix = null;
-    _imu.clear();
+  /// Whoever sent [topic] is gone.
+  void onGone(String topic) {
+    switch (topic) {
+      case '/vision/config':
+        _config = _detections = null;
+      case '/vision/detections':
+        _detections = null;
+      case '/imu/data':
+        _imu.clear();
+      case '/gps/fix':
+        _fix = null;
+    }
   }
 
   /// `/imu/data`, up to a few hundred a second.

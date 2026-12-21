@@ -12,7 +12,7 @@ import '../core/wire/ros_compat.dart';
 
 /// The app's own image processing.
 ///
-/// smabo-web sets it with `/vision/config` (JSON). While
+/// smabo-web sets it with `/vision/config/set` (JSON). While
 /// it is on and the camera runs, the service grabs camera stills, runs the
 /// detector in a background isolate, and sends:
 ///  - `/vision/detections` (Detection2DArray) and `/vision/markers` → web
@@ -69,7 +69,7 @@ class VisionService {
   /// one for browsers that join later).
   void announceConfig() => publish('/vision/config', {'data': jsonEncode(config.toJson())});
 
-  /// `/vision/config` from smabo-web: a partial update, merged and saved.
+  /// `/vision/config/set` from smabo-web: a partial update, merged and saved.
   Future<void> handleConfig(Map<String, dynamic> msg) async {
     Object? patch = msg['data'];
     if (patch is String) {

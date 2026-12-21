@@ -2,8 +2,7 @@
 /// where the tip is, and back.
 ///
 /// The device that drives the arm tells its shape, so the tools that move the
-/// tip work with any arm. For smabo's own arm on the ESP32, whose firmware does
-/// not tell it, [ArmShape.smabo] is used.
+/// tip work with any arm.
 ///
 /// Frame: the robot's `base_link`; x forward, y left, z up, in m. Only the
 /// tip's position is worked out, not which way it points.
@@ -76,20 +75,6 @@ class ArmShape {
   final List<KeepOut> keepOut;
 
   late final List<String> joints = [for (final s in steps) if (s.joint != null) s.joint!];
-
-  /// smabo's arm: the numbers of smabo_description/urdf/smabo_arm.xacro. The box
-  /// is smabo's body with the phone in front, 5 mm wider.
-  static final smabo = ArmShape(
-    'arm',
-    [
-      ArmStep((0.010, 0, 0.105), joint: 'arm_joint_1'),
-      ArmStep((0, 0, 0.0365), joint: 'arm_joint_2', axis: (0, 1, 0)),
-      ArmStep((0, 0, 0.0515), joint: 'arm_joint_3', axis: (0, 1, 0)),
-      ArmStep((0.0125, 0.0012, 0.06745)),
-    ],
-    gripper: const Gripper('arm_joint_4', open: math.pi / 2, closed: -math.pi / 2),
-    keepOut: const [KeepOut((-0.06, -0.08, 0), (0.067, 0.08, 0.095))],
-  );
 
   /// Where each step ends, the tip last.
   List<Vec> points(Map<String, double> at, Set<String> sliding) {

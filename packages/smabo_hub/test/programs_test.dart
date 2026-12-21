@@ -1,39 +1,16 @@
-// Programs outside the phone: any name, any topic, to whoever asked for it.
-import 'dart:convert';
-import 'dart:io';
-
+// Any program, any topic, to whoever asked for it.
 import 'package:smabo_hub/smabo_hub.dart';
 import 'package:test/test.dart';
 
 import 'helpers.dart';
-
-Future<TestWs> joined(Hub hub, String name, List<String> reads) async {
-  final c = await TestWs.connect(hub.port, name);
-  for (final t in reads) {
-    c.send({'op': 'subscribe', 'topic': t});
-  }
-  await c.drain(50);
-  return c;
-}
 
 void main() {
   late Hub hub;
   setUp(() async => hub = await startHub());
   tearDown(() => hub.stop());
 
-  test('any name connects without being set up; a path that is no name does not', () async {
-    final x = await joined(hub, 'ros', ['/pong']), y = await joined(hub, 'my-logger_2', ['/pong']);
-    final e = await esp32(hub);
-    e.send(pub('/pong', {'data': '1'}));
-    expect(topics(await x.drain()), ['/pong']);
-    expect(topics(await y.drain(0)), ['/pong']);
-    for (final bad in ['', 'a/b', '-x', 'a.b']) {
-      await expectLater(TestWs.connect(hub.port, bad), throwsA(isA<WebSocketException>()), reason: bad);
-    }
-  });
-
   test('a command goes to every device and program that asked', () async {
-    final a = await esp32(hub), b = await esp32(hub), x = await joined(hub, 'ros', []), y = await joined(hub, 'logger', ['/cmd_vel']);
+    final a = await esp32(hub), b = await esp32(hub), x = await join(hub, []), y = await join(hub, ['/cmd_vel']);
     await a.drain();
     await b.drain(0);
     x.send(pub('/cmd_vel', twist));
@@ -43,10 +20,9 @@ void main() {
     expect(topics(await x.drain(0)), isEmpty);
   });
 
-  test('topics of its own go to whoever asks, not to web or the app', () async {
-    final x = await joined(hub, 'ros', []), y = await joined(hub, 'mine', ['/my/data', '/temperature']);
+  test('topics of its own go to whoever asks', () async {
+    final x = await join(hub, []), y = await join(hub, ['/my/data', '/temperature']);
     final w = await web(hub), a = await app(hub), e = await esp32(hub);
-    w.send({'op': 'subscribe', 'topic': '/my/data'}); // web's topics are fixed
     await w.drain();
     await a.drain(0);
     x.send(pub('/my/data', {'data': 1}));
@@ -57,35 +33,46 @@ void main() {
   });
 
   test('what only the hub says cannot be sent, and photos cannot be read', () async {
-    final x = await joined(hub, 'ros', ['/camera/snapshot', '/camera/snapshot/result']);
+    final x = await join(hub, ['/camera/snapshot/result']);
     final w = await web(hub), a = await app(hub);
     await w.drain();
     await a.drain(0);
-    for (final t in [...HubTables.serverOnly, ...HubTables.internal]) {
+    for (final t in HubTables.serverOnly) {
       x.send(pub(t, {}));
     }
-    hub.llm.tools.host.sendToApp(jsonEncode(pub('/camera/snapshot', {'id': '1'})));
-    a.send(pub('/camera/snapshot/result', {'id': '1', 'status': 'aborted'}));
+    await x.drain();
+    expect(topics(await a.drain(0)), isEmpty);
+    hub.llm.tools.permissions.allowCamera = true;
+    final photo = hub.llm.tools.call('look', {}, caller: 'test');
+    final asked = (await a.drain()).singleWhere((f) => f['topic'] == '/camera/snapshot');
+    a.send(pub('/camera/snapshot/result', {'id': asked['msg']['id'], 'status': 'succeeded', 'mime': 'image/jpeg', 'data': 'QUJD'}));
+    expect((await photo).image?.data, 'QUJD');
     expect(topics(await w.drain()), isEmpty);
-    expect(topics(await a.drain(0)), ['/camera/snapshot']);
     expect(topics(await x.drain(0)), isEmpty);
   });
 
-  test('robot data from a program outside is handed on, but the hub does not use it', () async {
-    final x = await joined(hub, 'ros', []), w = await web(hub);
+  test('a program that only listens to a command does not count as doing it', () async {
+    await join(hub, ['/speech/say']);
+    expect((await hub.llm.tools.call('say', {'text': 'hi'}, caller: 'test')).reason, ToolReason.nobodyThere);
+  });
+
+  test('robot data from one that did not say it is a device is handed on, but the hub does not use it', () async {
+    final x = await join(hub, []), w = await web(hub);
     await w.drain();
     x.send(pub('/wheel_vels', {'left': 0.2, 'right': 0.2, 'dt': 0.1}));
     x.send(pub('/config', {'data': '{"dc": {"wheel_separation": 0.9}}'}));
     final got = topics(await w.drain());
     expect(got, containsAll(['/wheel_vels', '/config']));
     expect(got.toSet().intersection({'/odom', '/joint_info', '/mobile_robot_info'}), isEmpty);
-    expect(hub.odom.x, 0);
+    expect(hub.robot.odom.x, 0);
   });
 
-  test('/server/info tells the browsers which topics a program uses', () async {
-    final w = await web(hub), x = await joined(hub, 'ros', ['/odom']);
-    x.send(pub('/cmd_vel', twist));
-    final e = (info(await w.drain(500)).last['exts'] as List).single as Map;
-    expect([e['name'], e['publishes'], e['reads']], ['ros', ['/cmd_vel'], ['/odom']]);
+  test('/server/clients tells which topics each uses', () async {
+    final w = await web(hub), x = await join(hub, ['/odom']);
+    x
+      ..send(hello('mine'))
+      ..send(pub('/cmd_vel', twist));
+    final e = clients(await w.drain(300)).singleWhere((c) => c['name'] == 'mine');
+    expect([e['publishes'], e['reads']], [['/cmd_vel', '/hello'], ['/odom']]);
   });
 }

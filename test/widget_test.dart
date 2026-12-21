@@ -31,13 +31,11 @@ void main() {
     expect(m['position_covariance_type'], 1);
   });
 
-  test('the app connects to /app; its tables are plain topic names', () {
-    expect(RosProtocol.endpoint, '/app');
+  test('the tables are plain topic names', () {
     for (final t in [
       ...RosProtocol.publish.keys,
       ...RosProtocol.subscribe.keys,
     ]) {
-      expect(t.startsWith('/app/'), isFalse, reason: t);
       expect(t.startsWith('/'), isTrue, reason: t);
     }
     expect(

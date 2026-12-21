@@ -5,8 +5,7 @@
 /// odometry here and in smabo-ros, smabo-web) reads this, not the settings of
 /// the device that drives the motors, so that device can change. Units: m, rad, s.
 ///
-/// The hub makes it from the ESP32's `/config`; a device that sends its own
-/// (`/esp32/mobile_robot_info`) is taken at its word.
+/// The device that drives sends it.
 library;
 
 import 'obstacles.dart';
@@ -74,24 +73,6 @@ class MobileRobot {
         size: BodySize.parse(raw),
       );
 
-  /// From the ESP32's settings: two wheels, measured when they have encoders.
-  static MobileRobot fromEsp32(Map cfg) {
-    final modes = _map(cfg['modes']), dc = _map(cfg['dc']), enc = _map(cfg['encoder']);
-    final encoders = modes['encoder_drive'] == true;
-    return MobileRobot(
-      enabled: encoders || modes['dc_drive'] == true,
-      measured: encoders,
-      maxLinear: _positive(dc['max_linear']),
-      maxAngular: _positive(dc['max_angular']),
-      wheelSeparation: _positive(dc['wheel_separation']),
-      wheelRadius: _positive(dc['wheel_radius']),
-      odomFrame: _text(enc['odom_frame']),
-      baseFrame: _text(enc['base_frame']),
-      covariance: _variances(enc['covariance']),
-      size: BodySize.parse(cfg['body']),
-    );
-  }
-
   static Map _map(Object? v) => v is Map ? v : const {};
 
   /// The OdomCovariance fields that are told (0: not told).
@@ -99,6 +80,7 @@ class MobileRobot {
         for (final k in const ['pose_xx', 'pose_yy', 'pose_aa', 'twist_vv', 'twist_ww'])
           if (_positive(_map(v)[k]) case final n?) k: n,
       };
-  static double? _positive(Object? v) => v is num && v > 0 ? v.toDouble() : null;
+  /// Above 0 and not beyond what a robot in a room can be (m, m/s, rad/s).
+  static double? _positive(Object? v) => v is num && v > 0 && v <= 100 ? v.toDouble() : null;
   static String? _text(Object? v) => v is String && v.isNotEmpty ? v : null;
 }

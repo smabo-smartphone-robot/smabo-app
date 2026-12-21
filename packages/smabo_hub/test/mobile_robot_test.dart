@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:smabo_hub/smabo_hub.dart';
 import 'package:test/test.dart';
 
+import 'esp32_info.dart';
 import 'helpers.dart';
 
 Map<String, dynamic> esp32Config({double separation = 0.2}) => {
@@ -57,21 +58,9 @@ class OwnBase {
 }
 
 void main() {
-  test('from the ESP32\'s settings: only what driving needs', () {
-    expect(MobileRobot.fromEsp32(esp32Config()).toJson(), {
-      'enabled': true,
-      'measured': true,
-      'max_linear': 0.3,
-      'max_angular': 1.5,
-      'wheel_separation': 0.2,
-      'wheel_radius': 0.03,
-      'odom_frame': 'odom',
-      'base_frame': 'base_link',
-      'covariance': {'pose_xx': 0.01},
-    });
-    expect(MobileRobot.fromEsp32({'modes': {'dc_drive': true}}).toJson(), {'enabled': true, 'measured': false});
-    expect(MobileRobot.fromEsp32(const {}).enabled, false);
-    final b = MobileRobot.fromEsp32(esp32Config());
+  test('what a device says, and back', () {
+    final b = MobileRobot.parse(mobileInfo(esp32Config()))!;
+    expect((b.enabled, b.measured, b.maxLinear, b.wheelSeparation), (true, true, 0.3, 0.2));
     expect(MobileRobot.parse(b.toJson())!.toJson(), b.toJson());
     expect(MobileRobot.parse(const {}), null);
   });
@@ -90,12 +79,12 @@ void main() {
       await w.drain();
       a.inbox.clear();
       x.inbox.clear();
-      e.send(pub('/config', {'data': jsonEncode(esp32Config())}));
-      e.send(pub('/config', {'data': jsonEncode(esp32Config())}));
+      describe(e, esp32Config());
+      describe(e, esp32Config());
       expect(sent('/mobile_robot_info', await w.drain()), hasLength(1));
       expect(sent('/mobile_robot_info', x.inbox), hasLength(1));
       expect(sent('/mobile_robot_info', a.inbox), isEmpty);
-      e.send(pub('/config', {'data': jsonEncode(esp32Config(separation: 0.16))}));
+      describe(e, esp32Config(separation: 0.16));
       expect(sent('/mobile_robot_info', await w.drain()).single['wheel_separation'], 0.16);
       final joined = await ext(hub);
       expect(sent('/mobile_robot_info', await joined.drain()), hasLength(1));
@@ -107,6 +96,7 @@ void main() {
     test('a base that tells its own position: passed on, and nothing is worked out from /wheel_vels', () async {
       final w = await web(hub), x = await ext(hub), e = await esp32(hub);
       await w.drain();
+      e.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true}));
       e.send(pub('/odom', odomAt(1.5, -2, 0.5)));
       e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       final got = await w.drain();
@@ -115,7 +105,7 @@ void main() {
       expect(topics(x.inbox), contains('/odom'));
       final status = jsonDecode((await call('get_status', {})).text) as Map;
       expect(status['odometry'], {'x_m': 1.5, 'y_m': -2.0, 'theta_rad': 0.5});
-      expect(status['parts'].keys, ['lidar']); // no encoders or servo board to tell about
+      expect(status['parts'].keys, ['distance_sensors']); // no encoders or servo board to tell about
     });
 
     test('the LLM drives such a base by its own position and within its limits', () async {

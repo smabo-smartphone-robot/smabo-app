@@ -1,8 +1,9 @@
-import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:smabo_hub/smabo_hub.dart';
 import 'package:test/test.dart';
 
+import 'esp32_info.dart';
 import 'helpers.dart';
 
 Map<String, dynamic> esp32Config({double max = 45, bool servos = true}) => {
@@ -30,51 +31,10 @@ List<Map> lists(List<Map<String, dynamic>> frames) => [
     ];
 
 void main() {
-  test('from the ESP32\'s settings: rad, and only what moving a joint needs', () {
-    final j = JointList.fromEsp32(esp32Config()).toJson();
-    expect(j['enabled'], true);
-    final [neck, spare] = (j['joints'] as List).cast<Map>();
-    expect(neck, {
-      'name': 'neck',
-      'type': 'revolute',
-      'min': closeTo(-0.785398, 1e-6),
-      'max': closeTo(0.785398, 1e-6),
-      'has_home': true,
-      'home': closeTo(0.174533, 1e-6),
-      'has_last': true,
-      'last': closeTo(0.087266, 1e-6),
-      'max_speed': closeTo(2.094395, 1e-6),
-      'enabled': true,
-      'reads_position': false,
-    });
-    expect(spare, {
-      'name': 'spare',
-      'type': 'revolute',
-      'min': closeTo(-1.570796, 1e-6),
-      'max': closeTo(1.570796, 1e-6),
-      'enabled': false,
-      'reads_position': false,
-    });
-    expect(JointList.fromEsp32(esp32Config(servos: false)).enabled, false);
-    expect(JointList.fromEsp32(const {}).joints, isEmpty);
-  });
-
-  test('a servo of the ESP32 that tells its angle', () {
-    final js = JointList.fromEsp32(const {
-      'servos': {
-        'joints': {'bus': {'driver': 'bus', 'id': 7, 'reads_position': true}, 'rc': {'channel': 3}}
-      }
-    }).joints;
-    expect([for (final j in js) j.readsPosition], [true, false]);
-  });
-
   test('every whole degree survives the way through radians', () {
     for (var d = -180; d <= 180; d++) {
-      final j = JointList.fromEsp32({
-        'servos': {
-          'joints': {'a': {'min_angle': d, 'max_angle': d}}
-        }
-      }).joints.single;
+      final rad = d * math.pi / 180;
+      final j = Joint('a', min: rad, max: rad);
       expect((j.minDeg, j.maxDeg), (d.toDouble(), d.toDouble()));
     }
   });
@@ -97,7 +57,7 @@ void main() {
       await w.drain();
       a.inbox.clear();
       x.inbox.clear();
-      void config(Map c) => e.send(pub('/config', {'data': jsonEncode(c)}));
+      void config(Map c) => e.send(pub('/joint_info', jointInfo(c)));
       config(esp32Config());
       config(esp32Config()); // the same: not sent again
       expect(lists(await w.drain()), hasLength(1));
@@ -115,12 +75,12 @@ void main() {
       expect(lists(await after.drain()), isEmpty); // nothing to move
     });
 
-    test('a device\'s own list and the ESP32\'s settings make one list', () async {
+    test('two devices make one list', () async {
       final w = await web(hub), arm = await esp32(hub), e = await esp32(hub);
       await w.drain();
       arm.send(pub('/joint_info', own));
       expect((lists(await w.drain()).single['joints'] as List).first['name'], 'j1');
-      e.send(pub('/config', {'data': jsonEncode(esp32Config())}));
+      describe(e, esp32Config());
       expect((lists(await w.drain()).single['joints'] as List).map((j) => j['name']), containsAll(['j1', 'neck']));
       expect(hub.llm.tools.motion.servoAngles.keys, containsAll(['j1', 'neck']));
     });

@@ -92,7 +92,7 @@ void main() {
       const evil = 'http://evil.example';
       for (final (method, path) in [
         ('GET', '/llm/config'), ('POST', '/tools/config'), ('GET', '/speech/config'), ('POST', '/mcp'),
-        ('GET', '/devices/esp32/config'), ('OPTIONS', '/llm/config'), //
+        ('GET', '/devices/smabo-esp32/config'), ('OPTIONS', '/llm/config'), //
       ]) {
         final r = await ask(method, path, origin: evil, body: method == 'POST' ? {'allow_motion': false} : null);
         expect((r.statusCode, r.headers.value('access-control-allow-origin')), (403, null), reason: '$method $path');

@@ -144,8 +144,8 @@ void main() {
       final r = await hub.llm.tools.call('get_status', {}, caller: 'test');
       expect(r.ok, isTrue);
       final s = jsonDecode(r.content!) as Map;
-      expect(s['phone_app'], isFalse);
-      expect(s['esp32'], isFalse);
+      expect(s['connected'], isEmpty);
+      expect(s['robot_connected'], isFalse);
       expect(s['driven_from_browser'], isFalse);
     });
 
@@ -172,7 +172,7 @@ void main() {
 
     test('without the app, say is rejected', () async {
       final r = await hub.llm.tools.call('say', {'text': 'hi'}, caller: 'test');
-      expect(r.reason, ToolReason.appNotConnected);
+      expect(r.reason, ToolReason.nobodyThere);
     });
 
     test('wrong arguments and unknown tools are rejected', () async {
@@ -609,9 +609,8 @@ void main() {
       hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:${stt.port}/v1', 'model': 'whisper-1', 'api_key': 'k'});
       final w = await web(hub);
       await w.drain();
-      a.send(pub('/phone/config', {'data': jsonEncode({'voice': {'stt_locale': 'en_US'}})}));
       hear('電話の認識は使わない');
-      a.send(pub('/speech/audio', {'data': base64Encode(utf8.encode('RIFF-fake-wav'))}));
+      a.send(pub('/speech/audio', {'data': base64Encode(utf8.encode('RIFF-fake-wav')), 'language': 'en_US'}));
       expect((await answerGoal(a, '/speech/say', '/speech/say/result'))['text'], '聞こえたよ');
       expect((await waitFor(w, '/speech_to_text'))['msg'], {'text': '電話の認識は使わない'}); // shown, not answered
       expect((await waitFor(w, '/speech_to_text'))['msg'], {'text': 'こんにちは'});
@@ -637,7 +636,7 @@ void main() {
         await req.response.close();
       });
       hub.speech.config.patch({'source': 'api', 'url': 'http://127.0.0.1:${stt.port}/v1'});
-      hub.extWithheld = {'/speech/audio'};
+      hub.withheld = {'/speech/audio'};
       final e = await ext(hub);
       await e.drain();
       a.send(pub('/speech/audio', {'data': base64Encode([1, 2, 3])}));
@@ -767,10 +766,10 @@ void main() {
       expect(tools.first.containsKey('_meta'), isFalse);
       final (_, call) = await rpc('tools/call', {'name': 'get_status', 'arguments': {}});
       expect(call['result']['isError'], isFalse);
-      expect(jsonDecode(call['result']['content'][0]['text'] as String), containsPair('esp32', false));
+      expect(jsonDecode(call['result']['content'][0]['text'] as String), containsPair('robot_connected', false));
       final (_, say) = await rpc('tools/call', {'name': 'say', 'arguments': {'text': 'hi'}});
       expect(say['result']['isError'], isTrue); // no app
-      expect(say['result']['content'][0]['text'], startsWith('rejected: ${ToolReason.appNotConnected}'));
+      expect(say['result']['content'][0]['text'], startsWith('rejected: ${ToolReason.nobodyThere}'));
     });
 
     test('unknown tools and methods are JSON-RPC errors', () async {
@@ -904,17 +903,15 @@ void main() {
 
 class _NoHost implements ToolHost {
   @override
-  void sendToApp(String frame) {}
+  void send(String topic, String frame) {}
   @override
-  bool get appConnected => false;
+  bool answers(String command) => false;
   @override
-  String? get appUrl => null;
+  String? urlOf(String command) => null;
   @override
   Future<Map<String, dynamic>> status() async => {};
   @override
-  void sendToEsp32(String frame) {}
-  @override
-  bool get esp32Connected => false;
+  bool get robotConnected => false;
   @override
   bool get drivenFromBrowser => false;
   @override

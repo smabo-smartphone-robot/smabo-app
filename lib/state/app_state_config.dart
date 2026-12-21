@@ -1,10 +1,9 @@
 part of 'app_state.dart';
 
 /// The phone's settings over REST, like the ESP32's: [configServer] serves
-/// `GET/POST /config` (port 8081); the server connection carries the notices
-/// smabo-web listens to:
-///   /app/phone/config_url  where the API is (on connect and every 5 s)
-///   /app/phone/config      the whole tree (on connect and after every change)
+/// `GET/POST /config` (port 8081, told to the server in `/hello`), and
+/// `/phone/config` carries the whole tree to smabo-web (on connect and after
+/// every change).
 extension AppStateConfig on AppState {
   Map<String, dynamic> phoneConfig() =>
       phoneConfigToJson(settings, httpPort: configServer.boundPort ?? configServer.port);
@@ -96,55 +95,14 @@ extension AppStateConfig on AppState {
   Future<void> _startConfigServer() async {
     if (await configServer.start()) {
       _addLog('⚙️ Settings REST API on port ${configServer.boundPort}');
+      if (connections.server.status == WsStatus.connected) _sayHello(); // it went out before the port was known
     } else {
       _addLog('⚠️ Settings REST API: port ${configServer.port} is in use');
     }
   }
 
-  /// After (re)connecting: find our address on the server's network, then
-  /// announce the API now and every 5 s, and send the settings once.
-  Future<void> _announceConfig() async {
-    _publishPhoneConfig();
-    _configUrlTimer?.cancel();
-    _configUrlTimer = Timer.periodic(const Duration(seconds: 5), (_) => _publishConfigUrl());
-    _configUrl ??= await _localUrl();
-    _publishConfigUrl();
-  }
-
-  void _publishConfigUrl() {
-    final url = _configUrl;
-    final port = configServer.boundPort;
-    if (url == null || port == null || connections.server.status != WsStatus.connected) return;
-    _publishToServer(RosTopics.phoneConfigUrl, {'data': url});
-  }
-
-  /// `http://<this phone's Wi-Fi address>:<port>`.
-  ///
-  /// The Wi-Fi address (not cellular, not loopback), picked from this
-  /// phone's interfaces. (A client socket's `address` is the remote one in
-  /// Dart, so it cannot tell this.)
-  Future<String?> _localUrl() async {
-    final port = configServer.boundPort;
-    if (port == null) return null;
-    try {
-      final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      final mine = [
-        for (final i in ifs)
-          for (final a in i.addresses)
-            if (!a.isLoopback) (i.name, a)
-      ];
-      if (mine.isEmpty) return null;
-      InternetAddress? pick;
-      pick ??= mine
-              .where((x) => x.$1.startsWith('wlan') || x.$1.startsWith('en'))
-              .map((x) => x.$2)
-              .firstOrNull ??
-          mine.first.$2;
-      return 'http://${pick.address}:$port';
-    } catch (_) {
-      return null;
-    }
-  }
+  void _sayHello() =>
+      _publishToServer(RosTopics.hello, RosProtocol.helloMsg(httpPort: configServer.boundPort ?? 0));
 }
 
 /// `/face/...` on the settings API: the expressions, edited from smabo-web.
