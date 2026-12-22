@@ -9,14 +9,14 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    // Android drops incoming multicast unless an app holds this lock. The hub's
+    // Android drops incoming multicast unless an app holds this lock. The server's
     // mDNS responder (smabo-app.local) needs it to hear queries.
     private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The phone is the robot's face and its server (:9090): if the screen
-        // went off, the phone would sleep and the ESP32 and browsers would lose
+        // went off, the phone would sleep and smabo-mcu and browsers would lose
         // it. Keep the screen on while this app is in front (the flag only
         // applies while the window is visible; leaving the app lets it sleep).
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

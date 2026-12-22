@@ -1,6 +1,6 @@
 part of 'app_state.dart';
 
-/// The phone's settings over REST, like the ESP32's: [configServer] serves
+/// The phone's settings over REST, like smabo-mcu's: [configServer] serves
 /// `GET/POST /config` (port 8081, told to the server in `/hello`), and
 /// `/phone/config` carries the whole tree to smabo-web (on connect and after
 /// every change).
@@ -165,6 +165,6 @@ class _FaceRest implements FaceApi {
     final x = _find(id);
     if (x == null) return null;
     final fc = app._editingExpressionId == id ? app.faceConfig : x.config;
-    return renderFacePng(fc, width, height);
+    return app.renderFace(fc, width, height);
   }
 }

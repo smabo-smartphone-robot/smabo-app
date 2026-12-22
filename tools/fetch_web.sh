@@ -7,7 +7,7 @@
 #                                    for trying an unreleased smabo-web
 #
 # Run it before `flutter build` / `flutter run`. The app serves these files on
-# the hub's port (http://<phone>:9090/).
+# the server's port (http://<phone>:9090/).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=assets/web/smabo-web.zip

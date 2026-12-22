@@ -7,13 +7,13 @@ import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 import '../../core/i18n/i18n.dart';
 import '../../core/models/app_settings.dart';
 
-/// smabo-web inside the app, from this phone's own hub. The app stays in
+/// smabo-web inside the app, from this phone's own server. The app stays in
 /// front (a browser would send it to the background, where the OS may stop
-/// the hub), so the server, the sensors and image processing keep running.
+/// the server), so the server, the sensors and image processing keep running.
 class WebScreen extends StatefulWidget {
   const WebScreen({super.key});
 
-  static const url = 'http://127.0.0.1:${AppSettings.hubPort}/';
+  static const url = 'http://127.0.0.1:${AppSettings.serverPort}/';
 
   /// Open smabo-web; when it closes, put back [orientations] (those of the
   /// screen it was opened from).

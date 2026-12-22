@@ -6,7 +6,7 @@ import '../../state/app_state.dart';
 import '../../core/i18n/i18n.dart';
 import '../settings/connection_status.dart';
 
-/// Slim top overlay: the hub (on this phone: who is connected to it; on a PC:
+/// Slim top overlay: the server (on this phone: who is connected to it; on a PC:
 /// the link to it) and a voice indicator.
 class StatusBar extends StatelessWidget {
   const StatusBar({super.key});
@@ -18,7 +18,7 @@ class StatusBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         children: [
-          Flexible(child: _HubBadge(state: state)),
+          Flexible(child: _ServerBadge(state: state)),
           if (state.protocolWarning != null) ...[
             const SizedBox(width: 8),
             Tooltip(
@@ -39,16 +39,16 @@ class StatusBar extends StatelessWidget {
   }
 }
 
-/// What is connected to the hub on this phone (smabo-web, the ESP32, an
-/// extension), one lamp per way of talking. If the hub could not start, says so.
-class _HubBadge extends StatelessWidget {
-  const _HubBadge({required this.state});
+/// What is connected to the server on this phone (smabo-web, smabo-mcu, an
+/// extension), one lamp per way of talking. If the server could not start, says so.
+class _ServerBadge extends StatelessWidget {
+  const _ServerBadge({required this.state});
   final AppState state;
 
   @override
   Widget build(BuildContext context) {
-    final hub = state.hub;
-    if (!hub.running) {
+    final server = state.server;
+    if (!server.running) {
       return _Lamp(on: false, error: true, label: tr('Not accepting connections'));
     }
     // the same lamps as the settings' Connections, on one line

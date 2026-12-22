@@ -64,7 +64,7 @@ class RosTopics {
 
 /// What the app exchanges with the server, and how it introduces itself.
 ///
-/// The app connects to the server (smabo_hub, inside this app) at
+/// The app connects to the server (smabo_server, inside this app) at
 /// `ws://<server>:9090`. On connect it advertises what it publishes,
 /// subscribes to what it reads (a rosbridge handshake) and gives its name. The tables are generated from smabo-protocol
 /// (protocol.g.dart).

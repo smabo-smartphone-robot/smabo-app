@@ -9,6 +9,7 @@ import 'settings/settings_screen.dart';
 import 'widgets/sensor_toggle_bar.dart';
 import 'widgets/status_bar.dart';
 import '../core/i18n/i18n.dart';
+import 'chrome_view_model.dart';
 
 /// Root scaffold: the face screen with a thin status bar (connection + voice)
 /// and a sensor toggle bar overlaid. Both overlays auto-hide after a delay
@@ -47,8 +48,8 @@ class _HomePagerState extends State<HomePager> {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final visible = state.chromeVisible;
+    final chrome = context.watch<ChromeViewModel>();
+    final visible = chrome.visible;
     return Scaffold(
       body: Stack(
         children: [
@@ -62,7 +63,7 @@ class _HomePagerState extends State<HomePager> {
             child: _chrome(
               visible,
               Listener(
-                onPointerDown: (_) => state.pokeChrome(),
+                onPointerDown: (_) => chrome.poke(),
                 child: const SafeArea(child: StatusBar()),
               ),
             ),
@@ -76,7 +77,7 @@ class _HomePagerState extends State<HomePager> {
             child: _chrome(
               visible,
               Listener(
-                onPointerDown: (_) => state.pokeChrome(),
+                onPointerDown: (_) => chrome.poke(),
                 child: SafeArea(
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,

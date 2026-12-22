@@ -19,6 +19,12 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - name: Hub package tests
-        working-directory: packages/smabo_hub
+      - name: Server package dependencies
+        working-directory: packages/smabo_server
+        run: dart pub get
+      - name: Server package lint
+        working-directory: packages/smabo_server
+        run: dart analyze --fatal-infos
+      - name: Server package tests
+        working-directory: packages/smabo_server
         run: dart test

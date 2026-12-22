@@ -17,7 +17,7 @@ import '../core/wire/ros_compat.dart';
 /// detector in a background isolate, and sends:
 ///  - `/vision/detections` (Detection2DArray) and `/vision/markers` → web
 ///  - `/robot_face/look_at` → the face's gaze (inside the app, via [onLookAt])
-///  - `/joint_trajectory`, `/cmd_vel` → ESP32 (the hub delivers them)
+///  - `/joint_trajectory`, `/cmd_vel` → smabo-mcu (the server delivers them)
 ///  - with `speak`, the AR ids / QR text → [onSay]
 class VisionService {
   VisionService({
@@ -65,7 +65,7 @@ class VisionService {
     }
   }
 
-  /// Send the current settings (smabo-web shows them; the hub keeps the last
+  /// Send the current settings (smabo-web shows them; the server keeps the last
   /// one for browsers that join later).
   void announceConfig() => publish('/vision/config', {'data': jsonEncode(config.toJson())});
 

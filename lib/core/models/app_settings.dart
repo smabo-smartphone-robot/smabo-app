@@ -49,7 +49,7 @@ class AppSettings {
   /// and the camera video (WebRTC).
   bool sendVideo;
 
-  /// Odometry: the server integrates the ESP32's `/wheel_vels` into `/odom`
+  /// Odometry: the server integrates smabo-mcu's `/wheel_vels` into `/odom`
   /// (for smabo-web's drive view and outside). Off: no `/odom`; a program
   /// outside can integrate `/wheel_vels` itself (smabo-ros `odom_source:=ros`).
   bool odomEnabled;
@@ -121,12 +121,12 @@ class AppSettings {
     return null;
   }
 
-  /// The hub's WebSocket port on the phone (smabo-web is served there too).
-  /// `--dart-define=SMABO_HUB_PORT=9091` moves it (e.g. the iOS
+  /// The server's WebSocket port on the phone (smabo-web is served there too).
+  /// `--dart-define=SMABO_SERVER_PORT=9091` moves it (e.g. the iOS
   /// simulator on a Mac whose :9090 is taken).
-  static const hubPort = int.fromEnvironment('SMABO_HUB_PORT', defaultValue: 9090);
+  static const serverPort = int.fromEnvironment('SMABO_SERVER_PORT', defaultValue: 9090);
 
-  String get serverUrl => 'ws://127.0.0.1:$hubPort';
+  String get serverUrl => 'ws://127.0.0.1:$serverPort';
 
   AppSettings copy() => AppSettings(
         sendText: sendText,

@@ -106,7 +106,7 @@ packages:
     source: hosted
     version: "0.7.14"
   fake_async:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: fake_async
       sha256: "5368f224a74523e8d2e7399ea1638b37aecfca824a3cc4dfdf77bf1fa905ac44"
@@ -802,10 +802,10 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  smabo_hub:
+  smabo_server:
     dependency: "direct main"
     description:
-      path: "packages/smabo_hub"
+      path: "packages/smabo_server"
       relative: true
     source: path
     version: "0.3.0"

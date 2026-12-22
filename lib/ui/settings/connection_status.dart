@@ -8,7 +8,7 @@ import '../../state/app_state.dart';
 
 /// What is connected to this phone, by the name it gave, one lamp per way of
 /// talking: WebSocket, WebRTC (who gets the video) and REST (who has an API, and
-/// smabo-web's requests to them). smabo-web and smabo-esp32 are shown while they
+/// smabo-web's requests to them). smabo-web and smabo-mcu are shown while they
 /// are away too.
 class ConnectionStatus extends StatefulWidget {
   const ConnectionStatus({super.key, required this.state, this.compact = false});
@@ -47,15 +47,15 @@ class _ConnectionStatusState extends State<ConnectionStatus> {
 
   @override
   Widget build(BuildContext context) {
-    final hub = widget.state.hub;
+    final server = widget.state.server;
     final rtc = widget.state.webrtc;
     final now = DateTime.now();
 
     // smabo-web's REST: a request to any device lately
-    final others = [for (final c in hub.clients) if (c.name != RosProtocol.clientName) c];
-    final names = {'smabo-web', 'smabo-esp32', ...others.map((c) => c.name)};
+    final others = [for (final c in server.clients) if (c.name != RosProtocol.clientName) c];
+    final names = {'smabo-web', 'smabo-mcu', ...others.map((c) => c.name)};
     final webRest = [RosProtocol.clientName, ...names].any((n) {
-      final last = hub.restLast(n);
+      final last = server.restLast(n);
       return last != null && now.difference(last.$1) < ConnectionStatus.restRecent;
     });
     _Lamp lamp(bool on) => on ? _Lamp.on : _Lamp.off;
@@ -72,8 +72,8 @@ class _ConnectionStatusState extends State<ConnectionStatus> {
         ws,
         if (mine.any((c) => c.reads.contains('/webrtc/offer'))) ('WebRTC', lamp(rtc.extVideoConnected), null),
         // it has an API, and the last request it got was answered
-        if (rest || name == 'smabo-esp32')
-          ('REST', rest && hub.restLast(name)?.$2 == false ? _Lamp.failed : lamp(rest), null),
+        if (rest || name == 'smabo-mcu')
+          ('REST', rest && server.restLast(name)?.$2 == false ? _Lamp.failed : lamp(rest), null),
       ];
     }
 
