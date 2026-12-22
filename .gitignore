@@ -66,9 +66,9 @@ ios/Runner.xcworkspace/xcshareddata/swiftpm/configuration/
 
 # Local package copies (use pub.dev versions instead)
 packages/*
-# …except the hub, which is part of this repository
-!packages/smabo_hub/
-packages/smabo_hub/.dart_tool/
+# …except the server, which is part of this repository
+!packages/smabo_server/
+packages/smabo_server/.dart_tool/
 
 # Environment / secrets
 .env

@@ -5,7 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/models/app_settings.dart';
 import '../../state/app_state.dart';
 import 'connection_status.dart';
-import 'hub_tile.dart';
+import 'server_tile.dart';
 import '../web/web_screen.dart';
 import '../../core/i18n/i18n.dart';
 
@@ -59,7 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           const SizedBox(height: 24),
           _section('Connections'),
-          HubTile(state: state),
+          ServerTile(state: state),
 
           // everything else (sensors, image processing, odometry, voice, the
           // buttons on the face) is set in smabo-web: one place for settings

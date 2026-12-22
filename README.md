@@ -12,32 +12,32 @@
 >
 > *smabo is a palm-sized smartphone robot: your phone becomes its face and sensors, and it snaps together without tools. This repository is the smartphone app (Flutter). Guides: [smabo-smartphone-robot.github.io](https://smabo-smartphone-robot.github.io/)*
 
-ESP32ロボット用スマートフォンアプリ（Flutter製）。
+マイコンロボット用スマートフォンアプリ（Flutter製）。
 
 スマートフォンがロボットの「顔」になり、センサ（IMU・GPS・カメラ）と音声のインタフェースを担います。
-アプリの中でサーバー（`packages/smabo_hub`）も動かすので、smabo-app と smabo-esp32 だけでロボットが動きます。
-ESP32 とブラウザ（smabo-web）はこのスマホにつなぎます。smabo-web もアプリに入っていて、スマホから配ります。
-走行・サーボの操作や ESP32 の設定は smabo-web で行います。
+アプリの中でサーバー（`packages/smabo_server`）も動かすので、smabo-app と smabo-mcu だけでロボットが動きます。
+マイコンとブラウザ（smabo-web）はこのスマホにつなぎます。smabo-web もアプリに入っていて、スマホから配ります。
+走行・サーボの操作やマイコンの設定は smabo-web で行います。
 
 ---
 
 ## 全体の中での位置
 
-オレンジの枠がこのリポジトリです。ESP32・smabo-web・外部のプログラムは、スマホの中のサーバーにつなぎます。
+オレンジの枠がこのリポジトリです。マイコン・smabo-web・外部のプログラムは、スマホの中のサーバーにつなぎます。
 
 ```mermaid
 flowchart LR
   subgraph phone["📱 スマホ"]
     app["📱 smabo-app<br/>顔・センサー・音声認識・画像処理"]
-    hub["サーバー :9090<br/>（アプリの中）"]
+    server["サーバー :9090<br/>（アプリの中）"]
   end
   web["🖥️ smabo-web<br/>ブラウザ"]
-  esp["🔌 smabo-esp32<br/>モータ・サーボ・LiDAR"]
+  esp["🔌 smabo-mcu<br/>モータ・サーボ・LiDAR"]
   ext["🤖 機能拡張（PC のプログラム）<br/>smabo-ros など"]
-  app <-->|WebSocket| hub
-  web <-->|WebSocket| hub
-  esp <-->|WebSocket| hub
-  ext <-->|WebSocket| hub
+  app <-->|WebSocket| server
+  web <-->|WebSocket| server
+  esp <-->|WebSocket| server
+  ext <-->|WebSocket| server
   app -.->|"カメラ映像（WebRTC）"| web
   classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
   class app here
@@ -52,13 +52,13 @@ flowchart LR
 
 | 機能 | 説明 |
 |------|------|
-| **サーバー** | ESP32・smabo-web・外部のプログラムがつなぐ WebSocket（`:9090`、rosbridge v2.0 互換）。smabo-web の画面も同じポートで配る。`smabo-app.local` という名前で見つかる（mDNS）。スリープするとサーバーも止まるので、アプリを前面に出している間は画面を消さない |
+| **サーバー** | マイコン・smabo-web・外部のプログラムがつなぐ WebSocket（`:9090`、rosbridge v2.0 互換）。smabo-web の画面も同じポートで配る。`smabo-app.local` という名前で見つかる（mDNS）。スリープするとサーバーも止まるので、アプリを前面に出している間は画面を消さない |
 | **顔表示** | カスタマイズ可能な2Dアニメーション顔（表情・色・形・まぶた・回転）。`/robot_face/expression`（id と表情の名前。結果は `/robot_face/expression/result`）で表情、`/robot_face/look_at`（PoseStamped）で視線を切替 |
 | **センサ送信** | IMU（`/imu/data`）・GPS（`/gps/fix`）を送信 |
 | **カメラ映像** | WebRTC で smabo-web へ映像を送信。画像処理（顔・色・ArUco・QR）もスマホで行い、結果を `/vision/detections`・`/vision/markers` で送る |
 | **音声入力** | ウェイクワード「smabo」（または顔の画面の「話しかける」ボタン）のあとの発話をスマホで文字にして `/speech_to_text` で送る |
 | **発話** | `/speech/say`（id と文章）を受信して TTS で読み上げ、吹き出しを表示。結果（話し終えた・話さなかったなど）を `/speech/say/result` に返す |
-| **オドメトリ** | ESP32 の車輪の速さ（`/wheel_vels`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
+| **オドメトリ** | マイコンの車輪の速さ（`/wheel_vels`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
 | **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データ・オドメトリ・車輪の速さのうち、設定で選んだものを送る。スマホで処理した結果の代わりに元のデータ（音声・映像・車輪の速さ）を送れば、外部のプログラムが自分で処理できる |
 
 ---
@@ -70,16 +70,17 @@ flowchart LR
 │
 ├── UI層
 │   ├── 顔画面        — 表情アニメーション（全画面）
-│   ├── ステータスバー — ESP32・外部のプログラムの接続状態・音声状態
+│   ├── ステータスバー — マイコン・外部のプログラムの接続状態・音声状態
 │   ├── センサ切替    — Voice / Camera / IMU / GPS の ON/OFF
 │   ├── 顔の設定      — 目の形・色・表情の編集
-│   └── 設定画面      — 言語・接続・カメラ・IMU・音声・表示
+│   ├── 設定画面      — 言語・接続・カメラ・IMU・音声・表示
+│   └── ChromeViewModel — 顔のまわりの表示を、触らなければ隠す（画面だけの状態）
 │
 ├── State層
 │   └── AppState (Provider)
 │
 ├── Services
-│   ├── hub_service.dart     — サーバー（packages/smabo_hub）と mDNS
+│   ├── server_service.dart     — サーバー（packages/smabo_server）と mDNS
 │   ├── sensor_service.dart  — IMU / GPS
 │   ├── webrtc_service.dart  — カメラ映像（WebRTC）
 │   ├── vision_service.dart  — 画像処理
@@ -92,13 +93,13 @@ flowchart LR
 │   ├── wire/ros_compat.dart    — rosbridgeフォーマット互換レイヤ（ここだけ）
 │   └── models/                 — FaceConfig, FaceExpression など
 │
-└── packages/smabo_hub     — サーバー（純粋な Dart。PC でも `dart run smabo_hub` で動く）
+└── packages/smabo_server     — サーバー（純粋な Dart。PC でも `dart run smabo_server` で動く）
 ```
 
 ### 通信プロトコル
 
 アプリの各部分は、アプリの中のサーバー（`ws://127.0.0.1:9090`）に WebSocket（rosbridge v2.0 互換 JSON）でつなぎます。
-ESP32・smabo-web・自分で作ったプログラムは、同じサーバーにスマホのアドレスでつなぎます（`ws://smabo-app.local:9090`）。
+マイコン・smabo-web・自分で作ったプログラムは、同じサーバーにスマホのアドレスでつなぎます（`ws://smabo-app.local:9090`）。
 
 サーバーは、届いたトピックを、`subscribe` で申し込んだ相手に配ります。トピック名は、送るときも受け取るときも同じです。
 
@@ -112,8 +113,8 @@ ESP32・smabo-web・自分で作ったプログラムは、同じサーバーに
 
 ```mermaid
 sequenceDiagram
-  participant C as クライアント（ESP32・smabo-web・アプリの各部分など）
-  participant S as サーバー（smabo_hub :9090）
+  participant C as クライアント（マイコン・smabo-web・アプリの各部分など）
+  participant S as サーバー（smabo_server :9090）
   participant O as ほかのクライアント
   S-->>C: /server/info（プロトコル番号）
   C->>S: advertise（送るトピック）・subscribe（受けるトピック）
@@ -125,7 +126,7 @@ sequenceDiagram
 
 ### 設定の REST API（ポート 8081）
 
-ESP32 と同じく、設定は REST で読み書きできます。smabo-web の Config タブ（Phone 欄）はこれを使います。smabo-sim のスマホも同じ API を持つので、実機とシミュレータを同じ画面で設定できます。
+マイコンと同じく、設定は REST で読み書きできます。smabo-web の Config タブ（Phone 欄）はこれを使います。smabo-sim のスマホも同じ API を持つので、実機とシミュレータを同じ画面で設定できます。
 
 | | |
 |---|---|
@@ -186,7 +187,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 ### LLM と MCP
 
-サーバー（`packages/smabo_hub`）には、LLM を使うための 3 つの部品があります。スマホの中のサーバーでも、PC で動かすサーバー（`dart run smabo_hub`）でも同じです。
+サーバー（`packages/smabo_server`）には、LLM を使うための 3 つの部品があります。スマホの中のサーバーでも、PC で動かすサーバー（`dart run smabo_server`）でも同じです。
 
 - **ツールの層**: LLM に使わせるツールは、すべてここを通ります。ツールがあるか・引数が形に合うかを確かめ、記録してから実行し、結果を返します。smabo 自身のツールは、下の一覧のとおりです。機能拡張が足したツールも、同じ層を通ります
 - **会話ホスト**: 聞いたことや文字で送られたことを LLM に渡し、LLM が選んだツールをツールの層で実行し、返事を読み上げます。毎回の答えは `/llm/response` で smabo-web と機能拡張に届きます。既定はオフです。呼びすぎを防ぐため、答えるのは 1 分に 10 回までで、順番待ちは 3 つまでです（超えた分は `ok: false` で返します）
@@ -233,12 +234,12 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 
 - 1 回に 1 m・360° まで。速さは 0.15 m/s・1.0 rad/s、サーボは 60°/s と関節の範囲まで。動かすツールは一度に 1 つだけです
 - 距離と角度は車輪のエンコーダーで測ります。なければ時間から見積もり、結果にもそう書きます
-- 次のときに止まります: 「止まって」「ストップ」など（LLM を通さずにすぐ止める）、ブラウザからの操作、許可をオフにしたとき、ESP32 との接続が切れたとき、車輪が回らないとき、時間切れ
+- 次のときに止まります: 「止まって」「ストップ」など（LLM を通さずにすぐ止める）、ブラウザからの操作、許可をオフにしたとき、マイコンとの接続が切れたとき、車輪が回らないとき、時間切れ
 - LLM をオフにすると、LLM が始めた動きは止まります。MCP サーバーから始めた動きは続きます（「止まって」は LLM がオフでも効きます）
 - `move_arm` は、アームの手先を、今の位置から前・左・上に何 m と指定して動かします（1 回に各 20 cm まで、手先は 10 cm/s まで）。届かないときは動かず、いちばん近い所を返します。自分の体に入る動きもしません。手先の向きは選べません。`set_gripper` は、グリッパーを何 % 開くかです。物をつかめたかはわかりません
-- `move_arm` に要るアームの形は、アームを動かす機器が `/joint_info` の `arms` で知らせます。ESP32 で、アームの関節が `arm_joint_1`〜`arm_joint_4` だけのときは、smabo のアームの形を使います。同じ名前で別の形のアームを動かすと、手先の位置がずれます
+- `move_arm` に要るアームの形は、アームを動かす機器が `/joint_info` の `arms` で知らせます。マイコンで、アームの関節が `arm_joint_1`〜`arm_joint_4` だけのときは、smabo のアームの形を使います。同じ名前で別の形のアームを動かすと、手先の位置がずれます
 - `move_arm` と `set_gripper` は、`photo` を付けると、動いたあとの写真も返します（「カメラを見る」の許可が要ります）。smabo の標準の取り付けでは、手先がスマホのカメラに写らないことがあります
-- `move` は、LiDAR か距離センサーがあれば、障害物の約 10 cm 手前で止まります。センサーがなければ止まらず、結果で「見ていない」と伝えます。見えるのは、センサーの高さと向きにある物だけです。`turn` と `move_arm` は障害物を見ません。距離センサーは自分で足せます（[smabo-esp32 の README](https://github.com/smabo-smartphone-robot/smabo-esp32#センサーを足す)）
+- `move` は、LiDAR か距離センサーがあれば、障害物の約 10 cm 手前で止まります。センサーがなければ止まらず、結果で「見ていない」と伝えます。見えるのは、センサーの高さと向きにある物だけです。`turn` と `move_arm` は障害物を見ません。距離センサーは自分で足せます（[smabo-mcu の README](https://github.com/smabo-smartphone-robot/smabo-mcu#センサーを足す)）
 - 障害物はよけません。smabo-ros の `go_to_place` などは Nav2 がよけます
 
 **カメラの画像**: LLM が `look` を呼んだときだけ、カメラの今のフレームを縮めて（長い辺 768px まで）渡します。画像はそのやりとりの間だけ持ち、保存しません。
@@ -252,7 +253,7 @@ ESP32 と同じく、設定は REST で読み書きできます。smabo-web の 
 - 位置のほかは、2.5 秒より古いデータは使わず、読めない理由を返します
 - 小さな LLM（例: Ollama の `qwen2.5:7b`）は、ツールを呼ばずに、調べたような距離や場所を答えることがあります。答えを安全の判断に使わないでください
 
-**接続状態**: `get_status` は、LiDAR とエンコーダーの状態も返します。サーバーに届いているデータから判断するので、ESP32 以外のロボットでも使えます。サーボの基板の状態は、ESP32 に `GET /status` があるときだけわかります（ないときは「わからない」と返します）。サーボとモーターは信号を返さないので、つながっているかはわかりません。
+**接続状態**: `get_status` は、LiDAR とエンコーダーの状態も返します。サーバーに届いているデータから判断するので、マイコン以外のロボットでも使えます。サーボの基板の状態は、マイコンに `GET /status` があるときだけわかります（ないときは「わからない」と返します）。サーボとモーターは信号を返さないので、つながっているかはわかりません。
 
 **API キーの保存**: スマホでは Android の Keystore・iOS の Keychain で暗号化して保存します。PC のサーバーではファイル（持ち主だけが読める権限）です。
 
@@ -279,6 +280,15 @@ PC でサーバーを動かすときは、`--llm-config <ファイル>` で設�
 サーバーにはペアリングやパスワードはありません。同じ Wi-Fi にいる機器なら、どれでもつなげます。
 LLM の設定（API キーの書き込みを含む）と MCP サーバーも同じで、同じ Wi-Fi にいる機器から使えます。
 知らない人がいるネットワークでは使わないでください。
+
+### 画面の前に出して使う（バックグラウンドには対応しない）
+
+smabo-app は、顔の画面を前に出したまま使います。ほかのアプリを前にしたとき（バックグラウンド）の動作には、今は意図して対応していません。
+
+- 裏に回っても動き続ける仕組み（Android のフォアグラウンドサービス、アプリの状態の変化の処理）は入れていません。
+- 顔の画面は消えないようにしています（Android は `MainActivity.kt` の `FLAG_KEEP_SCREEN_ON`、iOS は `AppDelegate.swift` の `isIdleTimerDisabled`）。
+- Android の実機では、ほかのアプリを前にしている間、ほかの機器からサーバー（`:9090`）と設定の REST API（`:8081`）につながりませんでした。smabo-app を前に戻すと、またつながります。
+- iOS の `Info.plist` には `UIBackgroundModes` の `audio` がありますが、裏でのサーバーの動作は確かめていません。
 
 ---
 

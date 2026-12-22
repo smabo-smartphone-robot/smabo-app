@@ -57,9 +57,9 @@
 <h2 id="overview">1. 概要・設計スタンス</h2>
 <ul>
   <li>スマホをロボットの「顔」にしつつ、センサ送信（IMU・GPS・カメラ）、画像処理（顔・色・ArUco・QR と追従）、音声インタフェースを担う。</li>
-  <li>走行・サーボの操作と ESP32 の設定は smabo-web が担当する（アプリには無い）。</li>
+  <li>走行・サーボの操作とマイコンの設定は smabo-web が担当する（アプリには無い）。</li>
   <li><b>ROS ランタイム/ライブラリは未使用。</b>通信は素の WebSocket + JSON のみ。JSON の形を
-      <b>rosbridge v2.0 互換</b>に整形する。サーバー（<code>packages/smabo_hub</code>）もアプリの中で動き、ESP32・smabo-web・外部のプログラムはこのスマホにつなぐ。</li>
+      <b>rosbridge v2.0 互換</b>に整形する。サーバー（<code>packages/smabo_server</code>）もアプリの中で動き、マイコン・smabo-web・外部のプログラムはこのスマホにつなぐ。</li>
   <li>ROS 互換の知識は <code>lib/core/wire/ros_compat.dart</code> 一箇所に隔離。転送層
       <code>ws_client.dart</code> (<code>WsClient</code>) は ROS 非依存。</li>
 </ul>

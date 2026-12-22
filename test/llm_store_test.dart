@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:smabo/services/hub_service.dart';
+import 'package:smabo/services/server_service.dart';
 
 class FakeSecrets implements SecretStore {
   final data = <String, String>{};

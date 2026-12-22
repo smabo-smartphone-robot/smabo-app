@@ -10,32 +10,32 @@
 > **smabo** is a palm-sized smartphone robot: your phone becomes its face and sensors, and it snaps together like blocks without tools.
 > This repository is the smartphone app (Flutter). How to use it: [build guide](https://smabo-smartphone-robot.github.io/en/guides/smabo-app/). Other repositories: [smabo-smartphone-robot](https://github.com/smabo-smartphone-robot).
 
-A smartphone app for the ESP32 robot (Flutter).
+A smartphone app for smabo-mcu robot (Flutter).
 
 The phone becomes the robot's "face" and handles the sensors (IMU, GPS, camera) and the voice interface.
-The app also runs the server (`packages/smabo_hub`), so smabo-app and smabo-esp32 are all the robot needs.
-The ESP32 and browsers (smabo-web) connect to this phone. smabo-web is bundled in the app and served from the phone.
-Driving, servo control and ESP32 settings are done in smabo-web.
+The app also runs the server (`packages/smabo_server`), so smabo-app and smabo-mcu are all the robot needs.
+smabo-mcu and browsers (smabo-web) connect to this phone. smabo-web is bundled in the app and served from the phone.
+Driving, servo control and smabo-mcu settings are done in smabo-web.
 
 ---
 
 ## Where it fits
 
-The orange box is this repository. The ESP32, smabo-web and outside programs connect to the server inside the phone.
+The orange box is this repository. smabo-mcu, smabo-web and outside programs connect to the server inside the phone.
 
 ```mermaid
 flowchart LR
   subgraph phone["📱 phone"]
     app["📱 smabo-app<br/>face, sensors, speech, vision"]
-    hub["server :9090<br/>(inside the app)"]
+    server["server :9090<br/>(inside the app)"]
   end
   web["🖥️ smabo-web<br/>browser"]
-  esp["🔌 smabo-esp32<br/>motors, servos, LiDAR"]
+  esp["🔌 smabo-mcu<br/>motors, servos, LiDAR"]
   ext["🤖 extensions (programs on a PC)<br/>smabo-ros etc."]
-  app <-->|WebSocket| hub
-  web <-->|WebSocket| hub
-  esp <-->|WebSocket| hub
-  ext <-->|WebSocket| hub
+  app <-->|WebSocket| server
+  web <-->|WebSocket| server
+  esp <-->|WebSocket| server
+  ext <-->|WebSocket| server
   app -.->|"camera (WebRTC)"| web
   classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
   class app here
@@ -50,13 +50,13 @@ flowchart LR
 
 | Feature | Description |
 |---------|-------------|
-| **Server** | The WebSocket (`:9090`, rosbridge v2.0 compatible) that the ESP32, smabo-web and programs outside the phone connect to. smabo-web's pages are served on the same port. Found as `smabo-app.local` (mDNS). The server stops when the phone sleeps, so the screen stays on while the app is in front |
+| **Server** | The WebSocket (`:9090`, rosbridge v2.0 compatible) that smabo-mcu, smabo-web and programs outside the phone connect to. smabo-web's pages are served on the same port. Found as `smabo-app.local` (mDNS). The server stops when the phone sleeps, so the screen stays on while the app is in front |
 | **Face** | A customizable animated 2D face (expressions, colors, shapes, eyelids, rotation). `/robot_face/expression` (an id and the expression's name; the result on `/robot_face/expression/result`) switches the expression; `/robot_face/look_at` (PoseStamped) moves the gaze |
 | **Sensors** | Sends the IMU (`/imu/data`) and GPS (`/gps/fix`) |
 | **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
 | **Voice input** | After the wake word "smabo" (or the Talk button on the face screen), the phone turns what is said into text and sends it on `/speech_to_text` |
 | **Speech** | Receives `/speech/say` (an id and the text), reads it aloud with TTS and shows a speech bubble. The result (finished, not spoken …) goes to `/speech/say/result` |
-| **Odometry** | Works out the pose and heading from the ESP32's wheel speeds (`/wheel_vels`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
+| **Odometry** | Works out the pose and heading from smabo-mcu's wheel speeds (`/wheel_vels`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
 | **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry, wheel speeds. Sending the raw data (audio, video, wheel speeds) instead of the phone's results lets the program outside process it itself |
 
 ---
@@ -68,16 +68,17 @@ Smartphone (smabo-app)
 │
 ├── UI layer
 │   ├── Face screen     — animated expressions (full screen)
-│   ├── Status bar      — ESP32 / outside program connection and voice state
+│   ├── Status bar      — smabo-mcu / outside program connection and voice state
 │   ├── Sensor toggles  — Voice / Camera / IMU / GPS on/off
 │   ├── Face settings   — editing eye shapes, colors and expressions
-│   └── Settings screen — language, connections, camera, IMU, voice, display
+│   ├── Settings screen — language, connections, camera, IMU, voice, display
+│   └── ChromeViewModel — hides the overlays around the face when untouched (screen-only state)
 │
 ├── State layer
 │   └── AppState (Provider)
 │
 ├── Services
-│   ├── hub_service.dart     — the server (packages/smabo_hub) and mDNS
+│   ├── server_service.dart     — the server (packages/smabo_server) and mDNS
 │   ├── sensor_service.dart  — IMU / GPS
 │   ├── webrtc_service.dart  — camera video (WebRTC)
 │   ├── vision_service.dart  — image processing
@@ -90,13 +91,13 @@ Smartphone (smabo-app)
 │   ├── wire/ros_compat.dart    — rosbridge format compatibility layer (only here)
 │   └── models/                 — FaceConfig, FaceExpression, etc.
 │
-└── packages/smabo_hub     — the server (pure Dart; also runs on a PC with `dart run smabo_hub`)
+└── packages/smabo_server     — the server (pure Dart; also runs on a PC with `dart run smabo_server`)
 ```
 
 ### Protocol
 
 The parts of the app connect to the server inside the app (`ws://127.0.0.1:9090`) over WebSocket (rosbridge v2.0 compatible JSON).
-The ESP32, smabo-web and programs of your own connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
+smabo-mcu, smabo-web and programs of your own connect to the same server at the phone's address (`smabo-app.local:9090`, for one).
 
 The server hands each topic to those who `subscribe`d to it. Topic names are the same when sent and when received.
 
@@ -110,8 +111,8 @@ After connecting, the messages go like this:
 
 ```mermaid
 sequenceDiagram
-  participant C as client (ESP32, smabo-web, parts of the app, …)
-  participant S as server (smabo_hub :9090)
+  participant C as client (smabo-mcu, smabo-web, parts of the app, …)
+  participant S as server (smabo_server :9090)
   participant O as other clients
   S-->>C: /server/info (protocol number)
   C->>S: advertise (topics it sends), subscribe (topics it takes)
@@ -123,7 +124,7 @@ sequenceDiagram
 
 ### Settings REST API (port 8081)
 
-As with the ESP32, settings can be read and written over REST. smabo-web's Config tab (Phone section) uses it. The phone in smabo-sim has the same API, so the real phone and the simulator can be set up from the same screen.
+As with smabo-mcu, settings can be read and written over REST. smabo-web's Config tab (Phone section) uses it. The phone in smabo-sim has the same API, so the real phone and the simulator can be set up from the same screen.
 
 | | |
 |---|---|
@@ -184,7 +185,7 @@ As in the app's editor, when both eyes are shared (`per_eye: false`) the right e
 
 ### LLM and MCP
 
-The server (`packages/smabo_hub`) has three parts for LLMs, the same in the phone's server and in one on a PC (`dart run smabo_hub`):
+The server (`packages/smabo_server`) has three parts for LLMs, the same in the phone's server and in one on a PC (`dart run smabo_server`):
 
 - **The tool layer**: every tool an LLM uses goes through it. It checks that the tool exists and that the arguments fit, logs the call, runs it and returns the result. smabo's own tools are listed below; tools added by extensions go through the same layer
 - **The conversation host**: it gives what it heard, or text sent to it, to the LLM, runs the tools the LLM picks through the tool layer, and reads the answer aloud. Each answer goes to smabo-web and extensions on `/llm/response`. Off by default. So that a paid LLM is not called without end, it answers at most 10 times a minute with at most 3 waiting (the rest come back with `ok: false`)
@@ -231,12 +232,12 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 
 - Up to 1 m or 360° at a time, at 0.15 m/s and 1.0 rad/s; servos at 60°/s within the joints' limits. One moving tool at a time
 - Distance and angle are measured by the wheel encoders. Without them they are estimated from the time, and the result says so
-- It stops on "stop" and the like (at once, without the LLM), when someone drives from the browser, when the permission is turned off, when the ESP32 is gone, when the wheels do not turn, and on a timeout
+- It stops on "stop" and the like (at once, without the LLM), when someone drives from the browser, when the permission is turned off, when smabo-mcu is gone, when the wheels do not turn, and on a timeout
 - Turning the LLM off stops a move the LLM started. A move started through the MCP server goes on ("stop" still works while the LLM is off)
 - `move_arm` moves the tip of the arm by metres forward, left and up from where it is (up to 20 cm each way at a time, the tip at 10 cm/s at most). When the tip cannot get there the arm does not move, and the nearest place is told. It does not go into the robot's own body either. Which way the gripper points cannot be chosen. `set_gripper` takes how many percent to open; whether it holds something cannot be told
-- The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joint_info`. With an ESP32 whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
+- The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joint_info`. With a microcontroller whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
 - With `photo`, `move_arm` and `set_gripper` also give a photo taken after the move (needs "See the camera"). As smabo is normally put together, the phone's camera may not see the tip
-- With a LiDAR or a distance sensor, `move` stops about 10 cm before an obstacle. Without one it does not, and the result says that nothing looked. Only things at a sensor's height and in its direction are seen. `turn` and `move_arm` do not look for obstacles. You can add distance sensors yourself ([smabo-esp32's README](https://github.com/smabo-smartphone-robot/smabo-esp32/blob/main/README_en.md#adding-a-sensor))
+- With a LiDAR or a distance sensor, `move` stops about 10 cm before an obstacle. Without one it does not, and the result says that nothing looked. Only things at a sensor's height and in its direction are seen. `turn` and `move_arm` do not look for obstacles. You can add distance sensors yourself ([smabo-mcu's README](https://github.com/smabo-smartphone-robot/smabo-mcu/blob/main/README_en.md#adding-a-sensor))
 - It does not go around obstacles. Nav2 does for smabo-ros's `go_to_place` and the like
 
 **Camera**: only when the LLM calls `look`, the camera's current frame is scaled down (768px at most) and given to it. The picture is kept for that exchange only and not saved.
@@ -250,7 +251,7 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 - Except for the position, none uses data older than 2.5 seconds; they say why they cannot read instead
 - A small LLM (such as Ollama's `qwen2.5:7b`) may answer with a made-up distance or place without calling the tool. Do not rely on its answers for safety
 
-**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the server, so it works with robots without an ESP32 too. The state of the servo board is known only when the ESP32 has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
+**What is connected**: `get_status` also tells the state of the LiDAR and the encoders. It goes by the data that reaches the server, so it works with robots without a microcontroller too. The state of the servo board is known only when smabo-mcu has `GET /status` (otherwise it says unknown). Servos and motors send nothing back, so whether they are plugged in cannot be told.
 
 **Where the API key is kept**: on the phone, encrypted with Android's Keystore or iOS's Keychain. In a server on a PC, in the file, readable by its owner only.
 
@@ -277,6 +278,15 @@ When the server runs on a PC, `--llm-config <file>` says where the settings are 
 The server has no pairing or password: any device on the same Wi-Fi can connect.
 The same goes for the LLM settings (writing the API key included) and the MCP server.
 Do not use it on a network shared with people you do not know.
+
+### Keep it in front (no background support)
+
+smabo-app is used with its face screen in front. Running while another app is in front (in the background) is not supported, on purpose for now.
+
+- Nothing keeps it running in the background (no Android foreground service, no handling of app state changes).
+- The face screen is kept on (Android: `FLAG_KEEP_SCREEN_ON` in `MainActivity.kt`; iOS: `isIdleTimerDisabled` in `AppDelegate.swift`).
+- On an Android phone, while another app was in front, other devices could not reach the server (`:9090`) or the settings REST API (`:8081`). With smabo-app in front again, they could.
+- iOS's `Info.plist` has `UIBackgroundModes` with `audio`, but the server in the background has not been tested.
 
 ---
 

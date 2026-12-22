@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:smabo_hub/smabo_hub.dart' show admit;
+import 'package:smabo_server/smabo_server.dart' show admit;
 
 import '../core/models/phone_config.dart';
 
@@ -26,13 +26,13 @@ abstract class FaceApi {
   Future<List<int>?> preview(int id, int width, int height);
 }
 
-/// The phone's REST settings API, like the ESP32's: `GET /config` returns the
+/// The phone's REST settings API, like smabo-mcu's: `GET /config` returns the
 /// settings tree, `POST /config` applies a partial one and answers
 /// `{"ok": true, "ignored": [...]}`.
 ///
 /// A page served on the local network may call it straight from the browser, as
-/// well as through the hub's `/devices/smabo-app/...` relay; other sites' pages may not
-/// (smabo_hub's `admit`).
+/// well as through the server's `/devices/smabo-app/...` relay; other sites' pages may not
+/// (smabo_server's `admit`).
 ///
 /// Face expressions, when [face] is given:
 ///

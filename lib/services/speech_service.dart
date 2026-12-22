@@ -19,7 +19,7 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 enum VoiceState { idle, listeningForWake, recognizing }
 
 /// What the mic does with an utterance, from where speech is recognised
-/// ([source]: phone, api or extension, the hub's setting).
+/// ([source]: phone, api or extension, the server's setting).
 ///
 ///   * the phone recognises it when it is the source, or when the source is an
 ///     extension and none is connected (the text is then only shown)

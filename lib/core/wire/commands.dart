@@ -9,7 +9,7 @@ class CommandTopics {
   static const sayResult = '/speech/say/result';
   static const expressionResult = '/robot_face/expression/result';
 
-  /// The hub's LLM asks for a photo; the answer stays in the hub.
+  /// The server's LLM asks for a photo; the answer stays in the server.
   static const snapshot = '/camera/snapshot';
   static const snapshotResult = '/camera/snapshot/result';
 }

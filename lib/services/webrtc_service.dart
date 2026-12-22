@@ -6,7 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../core/models/app_settings.dart';
 
 /// The phone camera over WebRTC. The phone is the camera peer itself; all
-/// signalling rides the hub (packages/smabo_hub) as small JSON messages.
+/// signalling rides the server (packages/smabo_server) as small JSON messages.
 ///
 ///  - **smabo-web preview** (one connection per browser tab, keyed by its
 ///    `peer` id): web → `/webrtc/preview {on, peer}`; the app offers on

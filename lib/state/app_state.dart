@@ -15,13 +15,12 @@ import '../core/wire/commands.dart';
 import '../core/wire/ros_compat.dart';
 import '../core/wire/ws_client.dart';
 import '../services/config_server.dart';
-import '../services/hub_service.dart';
+import '../services/server_service.dart';
 import '../services/sensor_service.dart';
 import '../services/vision_service.dart';
 import '../services/webrtc_service.dart';
 import '../services/speech_service.dart';
 import '../services/tts_service.dart';
-import '../ui/face/face_render.dart';
 
 part 'app_state_config.dart';
 part 'app_state_expressions.dart';
@@ -30,10 +29,14 @@ part 'app_state_expressions.dart';
 ///
 /// Routing summary:
 ///   - Eye-follow target, speech and sensors → [connections.server].
+/// Draws a face as a PNG (renderFacePng in the UI layer, given by main.dart).
+typedef FacePngRenderer = Future<List<int>> Function(
+    FaceConfig fc, int width, int height);
+
 class AppState extends ChangeNotifier {
-  AppState() {
+  AppState({required this.renderFace}) {
     connections = ConnectionManager();
-    hub = HubService(log: _addLog, onChange: _notify)
+    server = ServerService(log: _addLog, onChange: _notify)
       ..onSettingsChanged = () {
         _applySpeechRoute();
         notifyListeners();
@@ -57,10 +60,13 @@ class AppState extends ChangeNotifier {
   }
 
 
+  /// For the face previews served over REST.
+  final FacePngRenderer renderFace;
+
   late final ConnectionManager connections;
 
-  /// The hub on this phone (ESP32 and browsers connect here); see hub_service.dart.
-  late final HubService hub;
+  /// The server on this phone (smabo-mcu and browsers connect here); see server_service.dart.
+  late final ServerService server;
   late final SensorService sensors;
   late final WebRtcService webrtc;
 
@@ -75,13 +81,6 @@ class AppState extends ChangeNotifier {
   int _configBatch = 0;
 
   AppSettings settings = AppSettings();
-
-  // Whether the non-face overlays (status bar, sensor toggles, settings button,
-  // eye-mode chip, voice text) are shown. They auto-hide after
-  // [AppSettings.faceAutoHideSeconds] when [faceAutoHide] is on.
-  bool _chromeVisible = true;
-  bool get chromeVisible => _chromeVisible;
-  Timer? _chromeHideTimer;
 
   EyeMode _eyeMode = EyeMode.random;
   EyeMode get eyeMode => _eyeMode;
@@ -164,14 +163,13 @@ class AppState extends ChangeNotifier {
     }));
 
     _applyOdom();
-    await hub.start();
+    await server.start();
     await speech.findOut();
-    _applySpeechRoute(); // its settings were read as the hub started
+    _applySpeechRoute(); // its settings were read as the server started
     connections.applySettings(settings);
     await _startConfigServer();
     await _initVoice();
     _applyDefaultSensors();
-    _refreshChrome();
     notifyListeners();
   }
 
@@ -456,7 +454,7 @@ class AppState extends ChangeNotifier {
     result(CommandStatus.succeeded);
   }
 
-  /// `/camera/snapshot`: one photo for the hub's LLM, while the camera is on.
+  /// `/camera/snapshot`: one photo for the server's LLM, while the camera is on.
   Future<void> _takeSnapshot(String id) async {
     void fail(String status, String reason) =>
         _publishToServer(CommandTopics.snapshotResult, commandResult(id, status, reason));
@@ -491,10 +489,10 @@ class AppState extends ChangeNotifier {
 
   /// Whether speech is recognised here or recorded ([speechRoute]), from where
   /// it is to be recognised (smabo-web's Config tab). What goes outside is
-  /// withheld at the hub.
+  /// withheld at the server.
   void _applySpeechRoute() {
     final r = speechRoute(
-        source: hub.speechSource,
+        source: server.speechSource,
         extension: _audioRead,
         sendAudio: settings.sendAudio,
         canRecognizeRecording: speech.canRecognizeRecording);
@@ -509,16 +507,16 @@ class AppState extends ChangeNotifier {
     _applyWithheld();
   }
 
-  void _applyWithheld() => hub.withheld = {
+  void _applyWithheld() => server.withheld = {
         if (!settings.sendText) '/speech_to_text',
-        if (!settings.sendAudio && hub.speechSource != 'extension') '/speech/audio',
+        if (!settings.sendAudio && server.speechSource != 'extension') '/speech/audio',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
         if (!settings.sendOdom) '/odom',
         if (!settings.sendWheelVel) '/wheel_vels',
       };
 
   /// Whether the server works out the odometry (`/odom`) from `/wheel_vels`.
-  void _applyOdom() => hub.odomEnabled = settings.odomEnabled;
+  void _applyOdom() => server.odomEnabled = settings.odomEnabled;
 
   Future<void> setOdomEnabled(bool on) async {
     if (on == settings.odomEnabled) return;
@@ -559,10 +557,10 @@ class AppState extends ChangeNotifier {
   }
 
   /// A recorded utterance (base64 WAV) for speech recognition outside the
-  /// phone (an extension's, or the hub's transcription API), or only to send
+  /// phone (an extension's, or the server's transcription API), or only to send
   /// the audio outside ([AppSettings.sendAudio]).
   ///
-  /// Shape is smabo_interfaces/SpeechAudio (the hub adds the id when the text
+  /// Shape is smabo_interfaces/SpeechAudio (the server adds the id when the text
   /// is waited for); over rosbridge a
   /// uint8[] is a base64 string. The WAV header is self-describing (format /
   /// sample rate / channels), so no extra fields are needed.
@@ -571,10 +569,10 @@ class AppState extends ChangeNotifier {
     _publishToServer(RosTopics.speechAudio, {'data': base64Wav, 'language': settings.sttLocaleId});
   }
 
-  bool get llmEnabled => hub.llmEnabled;
+  bool get llmEnabled => server.llmEnabled;
 
-  /// Turn the LLM on or off; why it could not be, or null ([HubService.setLlmEnabled]).
-  Future<String?> setLlmEnabled(bool on) => hub.setLlmEnabled(on);
+  /// Turn the LLM on or off; why it could not be, or null ([ServerService.setLlmEnabled]).
+  Future<String?> setLlmEnabled(bool on) => server.setLlmEnabled(on);
 
   /// Manually start command capture (skips the wake word) — wired to the
   /// face screen's talk button, a fallback when the spoken trigger misses.
@@ -585,40 +583,6 @@ class AppState extends ChangeNotifier {
 
   /// notifyListeners for the extension parts of this class (it is @protected).
   void _notify() => notifyListeners();
-
-  // ------------------------------------------------------------ chrome (UI)
-  void pokeChrome() {
-    if (!_chromeVisible) {
-      _chromeVisible = true;
-      notifyListeners();
-    }
-    _scheduleChromeHide();
-  }
-
-  void _scheduleChromeHide() {
-    _chromeHideTimer?.cancel();
-    if (settings.faceAutoHide) {
-      _chromeHideTimer = Timer(
-        Duration(seconds: settings.faceAutoHideSeconds.clamp(1, 3600)),
-        () {
-          _chromeVisible = false;
-          notifyListeners();
-        },
-      );
-    }
-  }
-
-  void _refreshChrome() {
-    if (settings.faceAutoHide) {
-      _scheduleChromeHide();
-    } else {
-      _chromeHideTimer?.cancel();
-      if (!_chromeVisible) {
-        _chromeVisible = true;
-        notifyListeners();
-      }
-    }
-  }
 
   // ----------------------------------------------------------------- modes
   void setEyeMode(EyeMode m) {
@@ -680,7 +644,6 @@ class AppState extends ChangeNotifier {
     if (settings.faceAutoHide == on) return;
     settings.faceAutoHide = on;
     await _saveSettings();
-    _refreshChrome();
     notifyListeners();
   }
 
@@ -689,7 +652,6 @@ class AppState extends ChangeNotifier {
     if (settings.faceAutoHideSeconds == s) return;
     settings.faceAutoHideSeconds = s;
     await _saveSettings();
-    _refreshChrome();
     notifyListeners();
   }
 
@@ -705,9 +667,8 @@ class AppState extends ChangeNotifier {
     _applySpeechRoute();
     _applyCameraRoute();
     _applyOdom();
-    await hub.start();
+    await server.start();
     if (reconnect) connections.applySettings(settings);
-    _refreshChrome();
     notifyListeners();
   }
 
@@ -715,9 +676,9 @@ class AppState extends ChangeNotifier {
   void _onConnStatus(WsStatus s) {
     if (s != _prevServerStatus) {
       if (s == WsStatus.connected) {
-        // The app's own link to the hub on this phone (over 127.0.0.1):
+        // The app's own link to the server on this phone (over 127.0.0.1):
         // internal, so nothing is shown. The status bar shows who is
-        // connected to the hub instead.
+        // connected to the server instead.
         _serverHandshake();
         _publishPhoneConfig();
         // Reconnected: the video is offered again once /server/clients says
@@ -741,7 +702,6 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
-    _chromeHideTimer?.cancel();
     _bubbleTimer?.cancel();
     configServer.stop();
     for (final s in _subs) {
@@ -752,7 +712,7 @@ class AppState extends ChangeNotifier {
     vision.dispose();
     webrtc.dispose();
     connections.dispose();
-    hub.stop();
+    server.stop();
     _connEventController.close();
     super.dispose();
   }

@@ -4,7 +4,7 @@ import 'face_expression.dart';
 /// The phone's settings as a JSON tree: what the REST `/config` serves
 /// (port [phoneConfigPort]) and what `/phone/config` publishes.
 ///
-/// Same idea as the ESP32's REST config API: `GET /config` returns the whole
+/// Same idea as smabo-mcu's REST config API: `GET /config` returns the whole
 /// tree, `POST /config` deep-merges a partial one. smabo-sim serves the same
 /// contract (smabo_sim/phone/settings.py), so smabo-web edits a simulated and a
 /// real phone the same way.

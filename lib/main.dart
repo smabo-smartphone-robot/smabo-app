@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 
 import 'core/i18n/i18n.dart';
 import 'state/app_state.dart';
+import 'ui/chrome_view_model.dart';
+import 'ui/face/face_render.dart';
 import 'ui/home_pager.dart';
 
 Future<void> main() async {
@@ -16,12 +18,23 @@ Future<void> main() async {
   ]);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
-  final state = AppState();
+  final state = AppState(renderFace: renderFacePng);
   await state.init();
 
   runApp(
-    ChangeNotifierProvider<AppState>.value(
-      value: state,
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AppState>.value(value: state),
+        ChangeNotifierProvider<ChromeViewModel>(
+          create: (_) => ChromeViewModel(
+            changes: state,
+            autoHide: () => (
+              state.settings.faceAutoHide,
+              state.settings.faceAutoHideSeconds,
+            ),
+          ),
+        ),
+      ],
       child: const SmaboApp(),
     ),
   );

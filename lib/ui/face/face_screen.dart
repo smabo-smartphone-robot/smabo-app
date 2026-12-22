@@ -10,6 +10,7 @@ import '../../state/app_state.dart';
 import 'eye_painter.dart';
 import 'face_settings_screen.dart';
 import '../../core/i18n/i18n.dart';
+import '../chrome_view_model.dart';
 
 /// The face mode: two eyes filling the screen.
 ///
@@ -137,6 +138,7 @@ class _FaceScreenState extends State<FaceScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final chrome = context.watch<ChromeViewModel>();
     final listening = state.voiceState != VoiceState.idle;
     // The eyes only change COLOUR on wake (size never changes). While voice is
     // being accepted — i.e. recognizing a command or within the post-wake hold
@@ -153,7 +155,7 @@ class _FaceScreenState extends State<FaceScreen> {
     return GestureDetector(
       // Double tap: reveal the hidden overlays. (A single tap does nothing:
       // listening starts with the wake word or the talk button.)
-      onDoubleTap: () => state.pokeChrome(),
+      onDoubleTap: () => chrome.poke(),
       child: Container(
         color: fc.backgroundColor,
         child: Stack(
@@ -174,7 +176,7 @@ class _FaceScreenState extends State<FaceScreen> {
             ),
 
             // Face settings button (top-right) — part of the hideable chrome.
-            if (state.chromeVisible)
+            if (chrome.visible)
               Positioned(
                 top: 36,
                 right: 8,
@@ -182,7 +184,7 @@ class _FaceScreenState extends State<FaceScreen> {
                   icon: const Icon(Icons.face_retouching_natural, size: 18),
                   label: Text(tr('Face settings')),
                   onPressed: () {
-                    state.pokeChrome();
+                    chrome.poke();
                     Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => const FaceSettingsScreen(),
@@ -203,7 +205,7 @@ class _FaceScreenState extends State<FaceScreen> {
 
             // Eye-mode chip + speech feature toggles — part of the hideable
             // chrome.
-            if (state.chromeVisible)
+            if (chrome.visible)
               Positioned(
               top: 44,
               left: 0,
@@ -214,7 +216,7 @@ class _FaceScreenState extends State<FaceScreen> {
                   children: [
                     GestureDetector(
                       onTap: () {
-                        state.pokeChrome();
+                        chrome.poke();
                         final next = state.eyeMode == EyeMode.random
                             ? EyeMode.follow
                             : EyeMode.random;
@@ -257,7 +259,7 @@ class _FaceScreenState extends State<FaceScreen> {
                           label: tr('Bubble'),
                           active: state.speechBubbleEnabled,
                           onTap: () {
-                            state.pokeChrome();
+                            chrome.poke();
                             state.toggleSpeechBubble(!state.speechBubbleEnabled);
                           },
                         ),
@@ -267,7 +269,7 @@ class _FaceScreenState extends State<FaceScreen> {
                           label: tr('Speak'),
                           active: state.ttsEnabled,
                           onTap: () {
-                            state.pokeChrome();
+                            chrome.poke();
                             state.toggleTts(!state.ttsEnabled);
                           },
                         ),
@@ -277,7 +279,7 @@ class _FaceScreenState extends State<FaceScreen> {
                           label: 'LLM',
                           active: state.llmEnabled,
                           onTap: () {
-                            state.pokeChrome();
+                            chrome.poke();
                             toggleLlm(context, state);
                           },
                         ),
@@ -289,7 +291,7 @@ class _FaceScreenState extends State<FaceScreen> {
             ),
 
             // Talk button: listen now, without the wake word.
-            if (state.voiceEnabled && state.chromeVisible)
+            if (state.voiceEnabled && chrome.visible)
               Positioned(
                 bottom: 112,
                 left: 0,
@@ -298,7 +300,7 @@ class _FaceScreenState extends State<FaceScreen> {
                   child: TalkButton(
                     listening: state.voiceState == VoiceState.recognizing,
                     onPressed: () {
-                      state.pokeChrome();
+                      chrome.poke();
                       state.startVoiceCapture();
                     },
                   ),
@@ -307,7 +309,7 @@ class _FaceScreenState extends State<FaceScreen> {
 
             // Voice feedback: prompt the wake word, or show that we're listening
             // to the utterance (recognised on the phone, or recorded to send outside).
-            if (listening && state.chromeVisible)
+            if (listening && chrome.visible)
               Positioned(
                 bottom: 84,
                 left: 0,
@@ -354,8 +356,8 @@ Future<void> toggleLlm(BuildContext context, AppState state) async {
   await showDialog<void>(
     context: context,
     builder: (c) => AlertDialog(
-      title: Text(error == 'no hub' ? tr('Not accepting connections') : tr('The LLM is not set up yet')),
-      content: error == 'no hub'
+      title: Text(error == 'no server' ? tr('Not accepting connections') : tr('The LLM is not set up yet')),
+      content: error == 'no server'
           ? null
           : Text(tr('Open smabo-web, fill in "LLM" in the Config tab and save it.')),
       actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('OK')))],

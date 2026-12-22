@@ -1,0 +1,16 @@
+name: smabo_server
+description: >-
+  The smabo server: the rosbridge-compatible WebSocket server that smabo-web,
+  smabo-mcu and smabo-app (as an extension) connect to. Runs inside
+  smabo-app on the phone, or on a PC with `dart run smabo_server`.
+version: 0.3.0
+publish_to: none
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  archive: ^4.0.0
+
+dev_dependencies:
+  test: ^1.25.0

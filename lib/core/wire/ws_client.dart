@@ -28,7 +28,7 @@ class WireMessage {
 class WsClient {
   WsClient({required this.label});
 
-  /// Human-readable name for this endpoint (e.g. "ESP32", "Server").
+  /// Human-readable name for this endpoint (e.g. "smabo-mcu", "Server").
   final String label;
 
 
@@ -58,7 +58,7 @@ class WsClient {
   /// Emits every inbound publish message (topic + payload).
   Stream<WireMessage> get messages => _messageController.stream;
 
-  /// Emits `notice`/`error` text from the peer (e.g. ESP32 reboot notice).
+  /// Emits `notice`/`error` text from the peer (e.g. smabo-mcu reboot notice).
   Stream<String> get notices => _noticeController.stream;
 
   /// Begin connecting to [url] and keep the connection alive across drops.

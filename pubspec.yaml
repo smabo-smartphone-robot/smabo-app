@@ -1,5 +1,5 @@
 name: smabo
-description: ESP32 robot companion app — face, drive controller, arm controller, sensors.
+description: smabo-mcu robot companion app — face, drive controller, arm controller, sensors.
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -45,9 +45,9 @@ dependencies:
   # The LLM's API keys (Android Keystore / iOS Keychain)
   flutter_secure_storage: ^11.2.0
 
-  # The hub (ESP32 and browsers connect to the phone); pure Dart, also runs on a PC
-  smabo_hub:
-    path: packages/smabo_hub
+  # The server (smabo-mcu and browsers connect to the phone); pure Dart, also runs on a PC
+  smabo_server:
+    path: packages/smabo_server
   # OpenCV for the app's own image processing (face / colour / ArUco / QR).
   dartcv4: ^2.2.2
 
@@ -78,6 +78,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  fake_async: ^1.3.3
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
