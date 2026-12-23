@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:smabo_server/smabo_server.dart';
 import 'package:test/test.dart';
@@ -22,7 +23,7 @@ Map<String, dynamic> config({String drive = 'encoder', bool servos = true}) => {
       },
     };
 
-/// An smabo-mcu whose wheels follow `/cmd_vel` ([follows]) and report it.
+/// An smabo-mcu whose wheels follow `/cmd_vel` ([follows]) and report it (`/odom` and the wheels' `/joint_states`).
 class FakeRobot {
   FakeRobot(this.c, {this.follows = true}) {
     _timer = Timer.periodic(const Duration(milliseconds: 25), (_) {
@@ -38,13 +39,16 @@ class FakeRobot {
       final v = follows ? _v : 0.0, w = follows ? _w : 0.0;
       forward += v * 0.025;
       turned += w * 0.025;
-      c.send(pub('/wheel_vels', {'left': v - w * 0.065, 'right': v + w * 0.065, 'dt': 0.025}));
+      _x += v * 0.025 * math.cos(turned);
+      _y += v * 0.025 * math.sin(turned);
+      c.send(pub('/odom', odomAt(_x, _y, turned)));
+      c.send(pub('/joint_states', wheelsAt(v - w * 0.065, v + w * 0.065)));
     });
   }
   final TestWs c;
   final bool follows;
   late final Timer _timer;
-  double _v = 0, _w = 0, forward = 0, turned = 0;
+  double _v = 0, _w = 0, _x = 0, _y = 0, forward = 0, turned = 0;
   final sent = <(double, double)>[];
   final servo = <Map<String, dynamic>>[];
   bool get still => _v == 0 && _w == 0;
@@ -404,18 +408,18 @@ void main() {
     expect(parts['distance_sensors'], startsWith('none'));
     expect(parts['encoder_left'], contains('has not counted'));
     r.c.send(pub('/scan', {'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0]}));
-    r.c.send(pub('/wheel_vels', {'left': 0, 'right': 0.05, 'dt': 0.1}));
+    r.c.send(pub('/joint_states', wheelsAt(0, 0.05)));
     await until(() => server.llm.tools.senses.scanning);
     await Future<void>.delayed(const Duration(milliseconds: 30));
     parts = (await status())['parts'] as Map;
     expect(parts['distance_sensor lidar'], 'sending');
     expect(parts['encoder_left'], contains('has not counted'));
     expect(parts['encoder_right'], 'counting');
-    // it does not measure its wheels any more
+    // it does not measure its wheels any more: it tells of no wheel joints, so there are none to tell of
     describe(r.c, config(drive: 'off'));
     await until(() => server.llm.tools.motion.driveMode == 'off');
     parts = (await status())['parts'] as Map;
-    expect((parts['encoder_left'], parts['encoder_right']), ('off', 'off'));
+    expect(parts.keys.where((k) => k.startsWith('encoder_')), isEmpty);
     await r.close();
   });
 

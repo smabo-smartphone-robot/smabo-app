@@ -2,7 +2,7 @@
 /// tells how it moves.
 ///
 /// Whatever drives the robot or works out where it is (the LLM's tools, the
-/// odometry here and in smabo-ros, smabo-web) reads this, not the settings of
+/// odometry in smabo-ros, smabo-web) reads this, not the settings of
 /// the device that drives the motors, so that device can change. Units: m, rad, s.
 ///
 /// The device that drives sends it.
@@ -16,8 +16,11 @@ class MobileRobot {
     this.measured = false,
     this.maxLinear,
     this.maxAngular,
+    this.maxLateral,
+    this.minTurningRadius,
     this.wheelSeparation,
     this.wheelRadius,
+    this.wheelJoints = const [],
     this.odomFrame,
     this.baseFrame,
     this.covariance = const {},
@@ -27,16 +30,26 @@ class MobileRobot {
   /// It takes `/cmd_vel` now.
   final bool enabled;
 
-  /// How far it really moved is measured (`/wheel_vels` or its own `/odom`).
+  /// How far it really moved is measured (its own `/odom`).
   final bool measured;
 
   /// Its speed limits, when known (m/s, rad/s).
   final double? maxLinear, maxAngular;
 
-  /// For a base with a left and a right wheel: to work out `/odom` from `/wheel_vels`.
+  /// How fast it moves sideways (m/s; `linear.y` of `/cmd_vel`); null: it does not.
+  final double? maxLateral;
+
+  /// The smallest circle it turns on (m); null: it turns on the spot. A car-like base has one.
+  final double? minTurningRadius;
+
+  /// For a base with a left and a right wheel (smabo-ros's `odom_source:=ros` works out `/odom` from the wheels' `/joint_states` with them).
   final double? wheelSeparation, wheelRadius;
 
-  /// What that `/odom` says: its frames and how sure it is.
+  /// Its wheels in `/joint_states` (rad, rad/s), in the order of its drive; for
+  /// two wheels, left then right. Empty: it sends none.
+  final List<String> wheelJoints;
+
+  /// What that `/odom` says: its frames and how sure it is (for smabo-ros too).
   final String? odomFrame, baseFrame;
   final Map covariance;
 
@@ -49,8 +62,11 @@ class MobileRobot {
         'measured': measured,
         if (maxLinear != null) 'max_linear': maxLinear,
         if (maxAngular != null) 'max_angular': maxAngular,
+        if (maxLateral != null) 'max_lateral': maxLateral,
+        if (minTurningRadius != null) 'min_turning_radius': minTurningRadius,
         if (wheelSeparation != null) 'wheel_separation': wheelSeparation,
         if (wheelRadius != null) 'wheel_radius': wheelRadius,
+        if (wheelJoints.isNotEmpty) 'wheel_joints': wheelJoints,
         if (odomFrame != null) 'odom_frame': odomFrame,
         if (baseFrame != null) 'base_frame': baseFrame,
         if (covariance.isNotEmpty) 'covariance': covariance,
@@ -65,8 +81,11 @@ class MobileRobot {
         measured: raw['measured'] == true,
         maxLinear: _positive(raw['max_linear']),
         maxAngular: _positive(raw['max_angular']),
+        maxLateral: _positive(raw['max_lateral']),
+        minTurningRadius: _positive(raw['min_turning_radius']),
         wheelSeparation: _positive(raw['wheel_separation']),
         wheelRadius: _positive(raw['wheel_radius']),
+        wheelJoints: [if (raw['wheel_joints'] case final List l) ...l.whereType<String>()],
         odomFrame: _text(raw['odom_frame']),
         baseFrame: _text(raw['base_frame']),
         covariance: _variances(raw['covariance']),

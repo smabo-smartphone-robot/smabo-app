@@ -2,7 +2,7 @@
 
 /// smabo-app's side of the protocol (see ros_compat.dart).
 class ProtocolTables {
-  static const version = 7;
+  static const version = 8;
 
   /// Topics the app publishes, with types.
   static const publish = <String, String>{
@@ -23,6 +23,8 @@ class ProtocolTables {
     '/speech/say/result': 'smabo_interfaces/msg/CommandResult',
     '/robot_face/expression/result': 'smabo_interfaces/msg/CommandResult',
     '/camera/snapshot/result': 'smabo_interfaces/msg/CameraSnapshotResult',
+    '/cameras': 'smabo_interfaces/msg/Cameras',
+    '/battery_state': 'sensor_msgs/msg/BatteryState',
   };
 
   /// Canonical topics the app reads, with types.

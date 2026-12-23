@@ -56,8 +56,8 @@ flowchart LR
 | **Camera** | Sends video to smabo-web over WebRTC. Image processing (faces, colors, ArUco, QR) also runs on the phone; results go out on `/vision/detections` and `/vision/markers` |
 | **Voice input** | After the wake word "smabo" (or the Talk button on the face screen), the phone turns what is said into text and sends it on `/speech_to_text` |
 | **Speech** | Receives `/speech/say` (an id and the text), reads it aloud with TTS and shows a speech bubble. The result (finished, not spoken …) goes to `/speech/say/result` |
-| **Odometry** | Works out the pose and heading from smabo-mcu's wheel speeds (`/wheel_vels`) and sends it on `/odom`. "Compute odometry" in the settings turns it off (smabo-web then shows no odometry) |
-| **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry, wheel speeds. Sending the raw data (audio, video, wheel speeds) instead of the phone's results lets the program outside process it itself |
+| **Odometry** | Computes none. Hands out the `/odom` a device integrated (smabo-mcu integrates its own) and uses it for the distances of the LLM's tools |
+| **Sent outside** | While a program outside the phone (on a PC, say; e.g. smabo-ros) is connected, sends what the settings choose: the recognised text, image processing results, video, audio, odometry. Sending the raw data (audio, video) instead of the phone's results lets the program outside process it itself |
 
 ---
 
@@ -101,8 +101,8 @@ smabo-mcu, smabo-web and programs of your own connect to the same server at the 
 
 The server hands each topic to those who `subscribe`d to it. Topic names are the same when sent and when received.
 
-- Sends: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/vision/config`, `/speech/say/result`, `/robot_face/expression/result`
-- Receives: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/vision/config/set`, `/webrtc/answer`
+- Sends: `/cameras`, `/battery_state`, `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/vision/config`, `/speech/say/result`, `/robot_face/expression/result`
+- Receives: `/camera/snapshot` (answers only when `camera` is empty or `phone`), `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/vision/config/set`, `/webrtc/answer`
 - On every connection it `advertise`s the topics it sends and `subscribe`s to the topics it receives (the table is `RosProtocol` in `lib/core/wire/ros_compat.dart`)
 
 Camera video goes over WebRTC, not WebSocket (only the signaling goes through the server).
@@ -140,7 +140,7 @@ As with smabo-mcu, settings can be read and written over REST. smabo-web's Confi
               "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
   "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
               "send_text": true, "send_audio": false},
-  "odometry": {"enabled": true, "send_odom": true, "send_wheel_vel": false},
+  "odometry": {"send_odom": true},
   "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},
@@ -187,7 +187,7 @@ As in the app's editor, when both eyes are shared (`per_eye: false`) the right e
 
 The server (`packages/smabo_server`) has three parts for LLMs, the same in the phone's server and in one on a PC (`dart run smabo_server`):
 
-- **The tool layer**: every tool an LLM uses goes through it. It checks that the tool exists and that the arguments fit, logs the call, runs it and returns the result. smabo's own tools are listed below; tools added by extensions go through the same layer
+- **The tool layer**: every tool an LLM uses goes through it. It checks that the tool exists and that the arguments fit, logs the call, runs it and returns the result. smabo's own tools are listed below; tools added by extensions go through the same layer. An extension's tool can put a picture in its result; the server passes it to the LLM only while "See the camera" is allowed
 - **The conversation host**: it gives what it heard, or text sent to it, to the LLM, runs the tools the LLM picks through the tool layer, and reads the answer aloud. Each answer goes to smabo-web and extensions on `/llm/response`. Off by default. So that a paid LLM is not called without end, it answers at most 10 times a minute with at most 3 waiting (the rest come back with `ok: false`)
 - **The MCP server**: `/mcp` on the smabo server's port (Streamable HTTP). LLM hosts outside (Claude Code, Gemini CLI, LM Studio …) can use the same tools
 
@@ -197,20 +197,23 @@ The server (`packages/smabo_server`) has three parts for LLMs, the same in the p
 |---|---|---|---|
 | `say` | `text` | Speak | The app is connected |
 | `set_expression` | `name` | Change the expression | The app is connected |
-| `get_status` | none | Read the connections, parts, servo angles, the arm's tip and the odometry | Always |
+| `get_status` | none | Read the connections, parts, servo angles, the arm's tip, the odometry, the cameras, sensor values, batteries, problems with parts and whether it is stopped | Always |
 | `get_distances` | none | Read the distances in eight directions, and the distance sensors | A LiDAR or a distance sensor sends data |
 | `get_posture` | none | Read how the phone is held and whether it is being moved | The app's IMU is on |
-| `look` | none | Take a photo with the camera | "See the camera" is allowed and the camera is on |
+| `look` | none (`camera` with two or more cameras) | Take a photo with the camera | "See the camera" is allowed and the camera is on |
 | `get_detections` | none | Read what the image processing finds | Same, with the image processing on too |
 | `get_location` | none | Read the GPS position | "Know the position" is allowed and the GPS has sent one |
 | `move` | `distance_m` | Drive straight | "Move the robot" is allowed and the drive is on |
-| `turn` | `angle_deg` | Turn on the spot | Same |
-| `move_servo` | `joint`, `angle_deg` | Move one servo | "Move the robot" is allowed and the servos are on |
-| `move_arm` | `forward_m`, `left_m`, `up_m`, `photo` | Move the tip of the arm | Same, and the arm's shape is known |
+| `turn` | `angle_deg` | Turn on the spot (not for a base that cannot) | Same |
+| `move_sideways` | `distance_m` | Move sideways without turning (only a base whose `/mobile_robot_info` tells `max_lateral`) | Same |
+| `move_servo` | `joint`, `angle_deg` | Move one servo (joints moved by position only) | "Move the robot" is allowed and the servos are on |
+| `spin_joint` | `joint`, `speed_percent`, `seconds` | Turn a joint moved by its speed (a 360° servo, say) for the given seconds (up to 10) and stop | Same, with such a joint |
+| `move_arm` | `forward_m`, `left_m`, `up_m`, `photo` (also `point` with 4 joints or more, and `twist_deg` with 6 or more) | Move the tip of the arm from where it is | Same, and the arm's shape is known |
+| `move_arm_to` | `forward_m`, `left_m`, `up_m`, `photo` (the same) | Move the tip of the arm to a place, as the robot sees it | Same |
 | `set_gripper` | `open_percent`, `photo` | Open and close the gripper | Same |
 | `stop` | none | Stop at once | A tool that moves the robot can be used |
 
-With two or more arms, `move_arm` and `set_gripper` also need `arm` (which one). The tools smabo-ros adds are in [smabo-ros's README](https://github.com/smabo-smartphone-robot/smabo-ros#readme), under "Tools for the LLM".
+With two or more arms, `move_arm`, `move_arm_to` and `set_gripper` also need `arm` (which one). While `/emergency_stop` stops the robot, the moving tools are refused. The tools smabo-ros adds are in [smabo-ros's README](https://github.com/smabo-smartphone-robot/smabo-ros#readme), under "Tools for the LLM".
 
 Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)" (the server's `GET/POST /llm/config`). Each section takes effect with its Save button and cannot be saved while a required field is empty. The LLM button on smabo-app's face screen also turns it on and off.
 
@@ -234,10 +237,11 @@ Change the settings in smabo-web's Config tab under "LLM (conversation and MCP)"
 - Distance and angle are measured by the wheel encoders. Without them they are estimated from the time, and the result says so
 - It stops on "stop" and the like (at once, without the LLM), when someone drives from the browser, when the permission is turned off, when smabo-mcu is gone, when the wheels do not turn, and on a timeout
 - Turning the LLM off stops a move the LLM started. A move started through the MCP server goes on ("stop" still works while the LLM is off)
-- `move_arm` moves the tip of the arm by metres forward, left and up from where it is (up to 20 cm each way at a time, the tip at 10 cm/s at most). When the tip cannot get there the arm does not move, and the nearest place is told. It does not go into the robot's own body either. Which way the gripper points cannot be chosen. `set_gripper` takes how many percent to open; whether it holds something cannot be told
+- `move_arm` moves the tip of the arm by metres forward, left and up from where it is (up to 20 cm each way at a time, the tip at 10 cm/s at most). When the tip cannot get there the arm does not move, and the nearest place is told. It does not go into the robot's own body either. `move_arm_to` moves the tip to a place as the robot sees it (metres forward and left of the middle of the robot and up from its bottom; up to 20 cm each way from where the tip is). `set_gripper` takes how many percent to open; whether it holds something cannot be told
 - The arm's shape that `move_arm` needs is told by the device that drives the arm, in `arms` of `/joint_info`. With a microcontroller whose arm joints are just `arm_joint_1` to `arm_joint_4`, the shape of smabo's arm is used. Another arm with the same names would end up somewhere else
+- Which way the gripper points depends on how many joints the arm has (not counting the gripper). With 3 or fewer (the smabo arm) it cannot be chosen. With 4 or 5, `point` (down, forward, left, right, up) chooses where it points; when it cannot point that way at that place (more than 3° off) the arm does not move. With 6 or more, `twist_deg` also chooses the twist about the pointing direction. `tip_points` in `get_status` is where it points now
 - With `photo`, `move_arm` and `set_gripper` also give a photo taken after the move (needs "See the camera"). As smabo is normally put together, the phone's camera may not see the tip
-- With a LiDAR or a distance sensor, `move` stops about 10 cm before an obstacle. Without one it does not, and the result says that nothing looked. Only things at a sensor's height and in its direction are seen. `turn` and `move_arm` do not look for obstacles. You can add distance sensors yourself ([smabo-mcu's README](https://github.com/smabo-smartphone-robot/smabo-mcu/blob/main/README_en.md#adding-a-sensor))
+- With a LiDAR or a distance sensor, `move` and `move_sideways` stop about 10 cm before an obstacle in the way they go. Without one it does not, and the result says that nothing looked. Only things at a sensor's height and in its direction are seen. `turn` stops when something is seen within 3 cm outside the circle the robot's corners sweep. `move_arm` does not look for obstacles. You can add distance sensors yourself ([smabo-mcu's README](https://github.com/smabo-smartphone-robot/smabo-mcu/blob/main/README_en.md#adding-a-sensor))
 - It does not go around obstacles. Nav2 does for smabo-ros's `go_to_place` and the like
 
 **Camera**: only when the LLM calls `look`, the camera's current frame is scaled down (768px at most) and given to it. The picture is kept for that exchange only and not saved.
@@ -390,6 +394,7 @@ Sign an APK you give to others with your own key. Without one it is signed with 
 | `record` | Recording speech |
 | `sensors_plus` | IMU sensors |
 | `geolocator` | GPS |
+| `battery_plus` | The phone's battery (`/battery_state` with `location` `phone`, sent on connecting, every minute and when charging changes) |
 | `permission_handler` | Camera, microphone and location permissions |
 | `vector_math` | Quaternion math (IMU/Pose) |
 | `flutter_colorpicker` | Color picker for customizing the face |

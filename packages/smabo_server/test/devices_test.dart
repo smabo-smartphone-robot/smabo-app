@@ -58,13 +58,14 @@ void main() {
     expect(jointNames(await w.drain()), ['elbow']);
   });
 
-  test('only the wheels of the device that says it is the base make the position', () async {
+  test('no /odom is made of the wheels, of the base or of another device', () async {
     final w = await web(server), e = await mcu(server), base = await mcu(server);
     describe(e, config());
     e.send(pub('/mobile_robot_info', {'enabled': false}));
     base.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true}));
     await w.drain();
-    e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+    e.send(pub('/joint_states', wheelsAt(0.1, 0.1)));
+    base.send(pub('/joint_states', wheelsAt(0.1, 0.1)));
     expect(topics(await w.drain()), isNot(contains('/odom')));
   });
 

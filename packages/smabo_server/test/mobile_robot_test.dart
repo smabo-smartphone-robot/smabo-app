@@ -20,40 +20,32 @@ List<Map> sent(String topic, List<Map<String, dynamic>> frames) => [
         if (f['topic'] == topic) f['msg'] as Map
     ];
 
-Map<String, dynamic> odomAt(double x, double y, double yaw) => {
-      'header': {'frame_id': 'odom'},
-      'child_frame_id': 'base_link',
-      'pose': {
-        'pose': {
-          'position': {'x': x, 'y': y, 'z': 0.0},
-          'orientation': {'x': 0.0, 'y': 0.0, 'z': math.sin(yaw / 2), 'w': math.cos(yaw / 2)},
-        }
-      },
-      'twist': {'twist': {'linear': {'x': 0.0}, 'angular': {'z': 0.0}}},
-    };
-
 /// A base that is not a microcontroller with two wheels: it says what it can do on
 /// `/mobile_robot_info` and where it is on `/odom`, and goes sideways down the y axis.
 class OwnBase {
-  OwnBase(this.c, {this.reports = true}) {
-    c.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true, 'max_linear': 0.1, 'max_angular': 0.8}));
+  OwnBase(this.c, {this.reports = true, double? maxLateral}) {
+    c.send(pub('/mobile_robot_info', {
+      'enabled': true, 'measured': true, 'max_linear': 0.1, 'max_angular': 0.8, //
+      if (maxLateral != null) 'max_lateral': maxLateral,
+    }));
     _timer = Timer.periodic(const Duration(milliseconds: 20), (_) {
       for (final f in c.inbox.where((f) => f['topic'] == '/cmd_vel')) {
         v = ((f['msg']['linear'] as Map)['x'] as num).toDouble();
+        vy = ((f['msg']['linear'] as Map)['y'] as num).toDouble();
         w = ((f['msg']['angular'] as Map)['z'] as num).toDouble();
-        fastest = math.max(fastest, v.abs());
+        fastest = math.max(fastest, math.max(v.abs(), vy.abs()));
       }
       c.inbox.clear();
       yaw += w * 0.02;
-      x += v * 0.02 * math.cos(yaw);
-      y += v * 0.02 * math.sin(yaw);
+      x += (v * math.cos(yaw) - vy * math.sin(yaw)) * 0.02;
+      y += (v * math.sin(yaw) + vy * math.cos(yaw)) * 0.02;
       if (reports) c.send(pub('/odom', odomAt(x, y, yaw)));
     });
   }
   final TestWs c;
   final bool reports;
   late final Timer _timer;
-  double x = 1, y = 2, yaw = math.pi / 2, v = 0, w = 0, fastest = 0;
+  double x = 1, y = 2, yaw = math.pi / 2, v = 0, vy = 0, w = 0, fastest = 0;
   void stop() => _timer.cancel();
 }
 
@@ -93,19 +85,18 @@ void main() {
       expect(sent('/mobile_robot_info', await after.drain()), isEmpty);
     });
 
-    test('a base that tells its own position: passed on, and nothing is worked out from /wheel_vels', () async {
+    test('a base that tells its own position: passed on as it is', () async {
       final w = await web(server), x = await ext(server), e = await mcu(server);
       await w.drain();
       e.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true}));
       e.send(pub('/odom', odomAt(1.5, -2, 0.5)));
-      e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       final got = await w.drain();
       expect(topics(got).where((t) => t == '/odom'), hasLength(1));
       expect(got.firstWhere((f) => f['topic'] == '/odom')['msg'], odomAt(1.5, -2, 0.5));
       expect(topics(x.inbox), contains('/odom'));
       final status = jsonDecode((await call('get_status', {})).text) as Map;
       expect(status['odometry'], {'x_m': 1.5, 'y_m': -2.0, 'theta_rad': 0.5});
-      expect(status['parts'].keys, ['distance_sensors']); // no encoders or servo board to tell about
+      expect(status['parts'].keys, ['distance_sensors']); // no wheel_joints, encoders or servo board to tell about
     });
 
     test('the LLM drives such a base by its own position and within its limits', () async {
@@ -121,6 +112,33 @@ void main() {
       expect(b.fastest, 0.1);
       expect((await call('turn', {'angle_deg': -45})).ok, true);
       expect(b.yaw, closeTo(math.pi / 4, 0.06));
+      b.stop();
+    });
+
+    test('move_sideways: offered only to a base that tells max_lateral; it goes to the side within that', () async {
+      Future<List<String>> names() async => [for (final t in await server.llm.tools.list()) t.name];
+      final plain = OwnBase(await mcu(server));
+      await plain.c.drain();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(await names(), isNot(contains('move_sideways')));
+      expect((await call('move_sideways', {'distance_m': 0.1})).ok, false);
+      plain.stop();
+      await plain.c.close();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      final b = OwnBase(await mcu(server), maxLateral: 0.05);
+      await b.c.drain();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(await names(), contains('move_sideways'));
+      final moved = await call('move_sideways', {'distance_m': 0.06});
+      expect(moved.ok, true, reason: moved.content);
+      expect(moved.content, contains('to the left'));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(b.vy, 0);
+      expect(b.x, closeTo(0.94, 0.02)); // facing +y, its left is -x
+      expect(b.y, closeTo(2, 0.005));
+      expect(b.yaw, closeTo(math.pi / 2, 0.001));
+      expect(b.fastest, 0.05);
       b.stop();
     });
 

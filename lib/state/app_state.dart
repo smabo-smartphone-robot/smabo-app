@@ -14,6 +14,7 @@ import '../core/vision/snapshot.dart';
 import '../core/wire/commands.dart';
 import '../core/wire/ros_compat.dart';
 import '../core/wire/ws_client.dart';
+import '../services/battery_service.dart';
 import '../services/config_server.dart';
 import '../services/server_service.dart';
 import '../services/sensor_service.dart';
@@ -42,6 +43,7 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       };
     sensors = SensorService(_publishToServer);
+    battery = BatteryService(_publishToServer);
     webrtc = WebRtcService(_publishToServer, onChange: _notify);
     vision = VisionService(
       publish: _publishToServer,
@@ -68,6 +70,7 @@ class AppState extends ChangeNotifier {
   /// The server on this phone (smabo-mcu and browsers connect here); see server_service.dart.
   late final ServerService server;
   late final SensorService sensors;
+  late final BatteryService battery;
   late final WebRtcService webrtc;
 
   /// The app's own image processing (face / colour / ArUco / QR + tracking).
@@ -162,7 +165,6 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }));
 
-    _applyOdom();
     await server.start();
     await speech.findOut();
     _applySpeechRoute(); // its settings were read as the server started
@@ -312,7 +314,12 @@ class AppState extends ChangeNotifier {
     RosProtocol.subscribe.forEach(server.subscribe);
     _sayHello();
     vision.announceConfig();
+    _announceCamera();
+    battery.announce();
   }
+
+  /// `/cameras`: the phone's camera, as wide as the image processing takes it.
+  void _announceCamera() => _publishToServer(CommandTopics.cameras, phoneCameras(vision.config.hfovDeg));
 
   /// Set when the server speaks another protocol number (shown in the status bar).
   String? _protocolWarning;
@@ -329,6 +336,7 @@ class AppState extends ChangeNotifier {
         break;
       case '/vision/config/set':
         vision.handleConfig(m.msg);
+        _announceCamera();
         break;
       case '/joint_info':
         vision.handleJoints(m.msg);
@@ -342,7 +350,8 @@ class AppState extends ChangeNotifier {
         break;
       case CommandTopics.snapshot:
         final goal = CommandGoal.parse(m.msg);
-        if (goal != null) _takeSnapshot(goal.id);
+        // another camera's (an extension's) is answered by whoever has it
+        if (goal != null && asksPhoneCamera(m.msg)) _takeSnapshot(goal.id);
         break;
       case '/webrtc/answer':
         webrtc.handleAnswer(m.msg);
@@ -512,22 +521,9 @@ class AppState extends ChangeNotifier {
         if (!settings.sendAudio && server.speechSource != 'extension') '/speech/audio',
         if (!settings.sendResults) ...['/vision/detections', '/vision/markers'],
         if (!settings.sendOdom) '/odom',
-        if (!settings.sendWheelVel) '/wheel_vels',
       };
 
-  /// Whether the server works out the odometry (`/odom`) from `/wheel_vels`.
-  void _applyOdom() => server.odomEnabled = settings.odomEnabled;
-
-  Future<void> setOdomEnabled(bool on) async {
-    if (on == settings.odomEnabled) return;
-    settings.odomEnabled = on;
-    await _saveSettings();
-    _applyOdom();
-    _addLog(on ? '🧭 Odometry on' : '🧭 Odometry off');
-    notifyListeners();
-  }
-
-  /// What is sent outside: 'text', 'audio', 'results', 'video', 'odom' or 'wheel_vel'.
+  /// What is sent outside: 'text', 'audio', 'results', 'video' or 'odom'.
   Future<void> setSendOutside(String what, bool on) async {
     switch (what) {
       case 'text':
@@ -540,8 +536,6 @@ class AppState extends ChangeNotifier {
         settings.sendVideo = on;
       case 'odom':
         settings.sendOdom = on;
-      case 'wheel_vel':
-        settings.sendWheelVel = on;
       default:
         return;
     }
@@ -666,7 +660,6 @@ class AppState extends ChangeNotifier {
     );
     _applySpeechRoute();
     _applyCameraRoute();
-    _applyOdom();
     await server.start();
     if (reconnect) connections.applySettings(settings);
     notifyListeners();
@@ -709,6 +702,7 @@ class AppState extends ChangeNotifier {
     }
     speech.dispose();
     sensors.dispose();
+    battery.dispose();
     vision.dispose();
     webrtc.dispose();
     connections.dispose();

@@ -18,7 +18,7 @@ import 'face_expression.dart';
 ///                          "send_results": bool, "send_video": bool}},  outside
 ///   "voice":   {"enabled": bool, "wake_word": str, "stt_locale": str,
 ///               "send_text": bool, "send_audio": bool},     outside
-///   "odometry": {"enabled": bool, "send_odom": bool, "send_wheel_vel": bool},  outside
+///   "odometry": {"send_odom": bool},                          outside
 ///   "speech":  {"tts": bool, "tts_language": str, "bubble": bool, "ignore_repeated": bool},
 ///   "face":    {"auto_hide": bool, "auto_hide_seconds": int,
 ///               "expression": str,          the name shown (matched ignoring case)
@@ -53,9 +53,7 @@ Map<String, dynamic> phoneConfigToJson(AppSettings s, {int httpPort = phoneConfi
         'send_audio': s.sendAudio,
       },
       'odometry': {
-        'enabled': s.odomEnabled,
         'send_odom': s.sendOdom,
-        'send_wheel_vel': s.sendWheelVel,
       },
       'speech': {
         'tts': s.ttsEnabled,
@@ -86,9 +84,7 @@ const phoneConfigWritable = <String, Type>{
   'voice.send_audio': bool,
   'sensors.camera.send_results': bool,
   'sensors.camera.send_video': bool,
-  'odometry.enabled': bool,
   'odometry.send_odom': bool,
-  'odometry.send_wheel_vel': bool,
   'speech.tts': bool,
   'speech.tts_language': String,
   'speech.bubble': bool,

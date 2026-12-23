@@ -772,6 +772,34 @@ void main() {
       expect(say['result']['content'][0]['text'], startsWith('rejected: ${ToolReason.nobodyThere}'));
     });
 
+    test('a picture from an extension\'s tool: to MCP while tools may see the camera; else left out, and why', () async {
+      final e = await ext(server);
+      e.send(toolsFrame([tool('wrist_photo', meta: {'smabo/moves': false})]));
+      await waitFor(e, '/tools/status');
+      Future<Map<String, dynamic>> callIt(Map<String, dynamic> answer) async {
+        final going = rpc('tools/call', {'name': 'wrist_photo', 'arguments': {}});
+        final c = data(await waitFor(e, '/tools/call'));
+        e.send(pub('/tools/result', {'id': c['id'], 'status': 'succeeded', ...answer}));
+        return (await going).$2['result'] as Map<String, dynamic>;
+      }
+
+      const pic = {'content': 'the gripper holds the cup', 'image_mime': 'image/jpeg', 'image_data': 'AAAA'};
+      final no = await callIt(pic);
+      expect((no['content'] as List).map((c) => c['type']), ['text']);
+      expect(no['content'][0]['text'], contains('left out: the settings do not allow tools to see pictures'));
+      await server.llm.changePermissions({'allow_camera': true});
+      final yes = await callIt(pic);
+      expect(yes['content'], [
+        {'type': 'text', 'text': 'the gripper holds the cup'},
+        {'type': 'image', 'data': 'AAAA', 'mimeType': 'image/jpeg'},
+      ]);
+      final big = await callIt({'image_mime': 'image/png', 'image_data': 'A' * (ToolExecutor.maxImageBase64 + 4)});
+      expect(big['content'].single['text'], contains('larger than 2 MB'));
+      final odd = await callIt({'image_mime': 'text/html', 'image_data': 'AAAA'});
+      expect(odd['content'].single['text'], contains('not a picture'));
+      await e.close();
+    });
+
     test('unknown tools and methods are JSON-RPC errors', () async {
       expect((await rpc('tools/call', {'name': 'fly'})).$2['error']['code'], -32602);
       expect((await rpc('resources/list')).$2['error']['code'], -32601);
@@ -914,6 +942,8 @@ class _NoHost implements ToolHost {
   bool get robotConnected => false;
   @override
   bool get drivenFromBrowser => false;
+  @override
+  bool get emergencyStopped => false;
   @override
   void log(String message) {}
 }

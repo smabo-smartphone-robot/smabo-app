@@ -4,7 +4,6 @@ library;
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'odometry.dart';
 
 /// `builtin_interfaces/Time` for now (wall clock).
 Map<String, int> stamp([DateTime? now]) {
@@ -45,30 +44,6 @@ Map<String, dynamic> dataJson(Map<String, dynamic> frame) {
   return raw is Map ? raw.cast<String, dynamic>() : {};
 }
 
-/// `/odom` (nav_msgs/Odometry) publish frame from [Odometry.integrate] values.
-String odom(OdomResult r) {
-  final qz = math.sin(r.theta / 2.0);
-  final qw = math.cos(r.theta / 2.0);
-  return pub('/odom', {
-    'header': {'stamp': stamp(), 'frame_id': r.odomFrame},
-    'child_frame_id': r.baseFrame,
-    'pose': {
-      'pose': {
-        'position': {'x': r.x, 'y': r.y, 'z': 0.0},
-        'orientation': {'x': 0.0, 'y': 0.0, 'z': qz, 'w': qw},
-      },
-      'covariance': buildPoseCovariance(r.cov),
-    },
-    'twist': {
-      'twist': {
-        'linear': {'x': r.vx, 'y': 0.0, 'z': 0.0},
-        'angular': {'x': 0.0, 'y': 0.0, 'z': r.wz},
-      },
-      'covariance': buildTwistCovariance(r.cov),
-    },
-  });
-}
-
 /// Where a `/odom` message says the robot is (x, y, heading), or null.
 (double, double, double)? poseOf(Map msg) {
   final pose = msg['pose'] is Map ? (msg['pose'] as Map)['pose'] : null;
@@ -82,9 +57,10 @@ String odom(OdomResult r) {
 /// A zero `/cmd_vel` (stops the robot).
 String stopFrame() => twist(0, 0);
 
-/// `/cmd_vel`: forward speed (m/s) and turning speed (rad/s, positive to the left).
-String twist(double forward, double turn) => pub('/cmd_vel', {
-      'linear': {'x': forward, 'y': 0.0, 'z': 0.0},
+/// `/cmd_vel`: forward speed (m/s), turning speed (rad/s, positive to the
+/// left) and, for a base that moves sideways, [side] (m/s, positive to the left).
+String twist(double forward, double turn, {double side = 0}) => pub('/cmd_vel', {
+      'linear': {'x': forward, 'y': side, 'z': 0.0},
       'angular': {'x': 0.0, 'y': 0.0, 'z': turn},
     });
 
@@ -101,3 +77,15 @@ String servos(Map<String, double> to) => pub('/joint_trajectory', {
         }
       ],
     });
+
+/// `/joint_command`: turn a joint that is moved by its speed (rad/s, or m/s when it slides).
+String jointCommand(String joint, double speed) => pub('/joint_command', {
+      'header': {'stamp': stamp(), 'frame_id': ''},
+      'name': [joint],
+      'position': <double>[],
+      'velocity': [speed],
+      'effort': <double>[],
+    });
+
+/// `/emergency_stop` (std_msgs/Bool).
+String emergencyStop(bool on) => pub('/emergency_stop', {'data': on});

@@ -12,7 +12,9 @@
 ///     nobody drives from a browser, and no other moving tool runs;
 ///     [ToolExecutor.stopMoves] ends it (an extension gets `/tools/cancel`)
 ///   * `look` and `get_detections` use the camera, and `get_location` the GPS,
-///     only when the settings allow it
+///     only when the settings allow it. `look` takes a photo with any camera in
+///     `/cameras` (the phone's when none is named)
+///   * while the emergency stop is on (emergency_stop.dart), no moving tool runs
 ///   * an extension's tools go away when it disconnects; its calls still
 ///     running end as aborted
 ///
@@ -138,10 +140,12 @@ class ToolReason {
   static const obstacle = 'obstacle';
   static const sensorSilent = 'distance_sensor_went_silent';
   static const jointNotThere = 'joint_did_not_get_there';
+  static const emergencyStop = 'emergency_stop';
   static const noArm = 'no_arm';
   static const armUnknown = 'arm_position_unknown';
   static const armOutOfReach = 'out_of_reach';
   static const armHitsBody = 'arm_would_hit_the_robot';
+  static const armCannotPoint = 'cannot_point_that_way';
 
   static const _meaning = {
     movesNotAllowed: 'the settings do not allow tools to move the robot',
@@ -166,10 +170,12 @@ class ToolReason {
     obstacle: 'something is in the way; it does not go around it',
     sensorSilent: 'the sensor that looked for obstacles stopped sending',
     jointNotThere: 'the joint stopped before the angle it was told to go to',
+    emergencyStop: 'the emergency stop is on; nothing moves until a person releases it',
     noArm: 'the robot has no such arm, its servos are turned off, or the shape of the arm is not known',
     armUnknown: 'nothing has told where the arm\'s joints are',
     armOutOfReach: 'the tip of the arm cannot get there',
     armHitsBody: 'the arm would go into the robot\'s own body on the way; it did not move',
+    armCannotPoint: 'the tip can get there, but not pointing that way',
   };
 
   /// What the LLM reads when a call did not succeed.
@@ -199,6 +205,9 @@ abstract class ToolHost {
 
   /// Whether someone has control in a browser (control.dart).
   bool get drivenFromBrowser;
+
+  /// The emergency stop is on (emergency_stop.dart).
+  bool get emergencyStopped;
   void log(String message);
 }
 
@@ -245,6 +254,9 @@ class ToolExecutor {
 
   /// What the camera, the LiDAR and the phone's sensors tell.
   late final Senses senses = Senses(obstacles: obstacles);
+
+  /// The names of the robot's cameras (`/cameras`); empty: only the phone's, if it is there.
+  List<String> cameras = const [];
 
   /// The moving tool running now (smabo's own or an extension's), or null.
   String? get moving => _moving;
@@ -312,13 +324,27 @@ class ToolExecutor {
         {'smabo/moves': false, 'smabo/timeout_s': 5},
       );
 
-  static final _lookDef = ToolDef(
-    BuiltinTools.look,
-    'Take a photo with the robot\'s camera (the phone that is its face) and look at it. '
-        'Use it when you need to see what is in front of the robot.',
-    {'type': 'object', 'properties': {}},
-    {'smabo/moves': false, 'smabo/timeout_s': 10},
-  );
+  /// The camera `look` takes when none is named: the phone's (null: whoever
+  /// answers an unnamed request, smabo-app), or the first when there is no phone.
+  String? _defaultCamera() => cameras.isEmpty || cameras.contains('phone') ? null : cameras.first;
+
+  ToolDef _lookDef() => ToolDef(
+        BuiltinTools.look,
+        'Take a photo with the robot\'s camera (the phone that is its face${cameras.length > 1 ? ', or another one' : ''}) and look at it. '
+            'Use it when you need to see what is in front of the robot.',
+        {
+          'type': 'object',
+          'properties': {
+            if (cameras.length > 1)
+              'camera': {
+                'type': 'string',
+                'enum': cameras,
+                'description': 'Which camera (get_status tells where each is); left out: the phone\'s (or the first, without a phone)',
+              }
+          },
+        },
+        {'smabo/moves': false, 'smabo/timeout_s': 10},
+      );
 
   static final _stopDef = ToolDef(
     BuiltinTools.stop,
@@ -329,7 +355,7 @@ class ToolExecutor {
 
   /// Every tool there is, also those that may not be called now.
   List<ToolDef> all() => [
-        _sayDef(), _expressionDef(), _statusDef(), _lookDef, _stopDef, //
+        _sayDef(), _expressionDef(), _statusDef(), _lookDef(), _stopDef, //
         Senses.detectionsDef, Senses.distancesDef, Senses.postureDef, Senses.locationDef,
         ...motion.all, for (final r in _registered.values) r.$1
       ];
@@ -348,7 +374,7 @@ class ToolExecutor {
     ];
     return [
       _sayDef(), _expressionDef(), _statusDef(), //
-      if (permissions.allowCamera && host.answers('/camera/snapshot')) _lookDef,
+      if (permissions.allowCamera && host.answers('/camera/snapshot')) _lookDef(),
       if (permissions.allowCamera && senses.visionOn) Senses.detectionsDef,
       if (senses.hasScan || obstacles.hasRanges) Senses.distancesDef,
       if (senses.hasImu) Senses.postureDef,
@@ -403,6 +429,7 @@ class ToolExecutor {
     if (err != null) return ToolResult.rejected('${ToolReason.invalidArgs}: $err');
     if (def.moves) {
       if (!permissions.allowMotion) return ToolResult.rejected(ToolReason.movesNotAllowed);
+      if (host.emergencyStopped) return ToolResult.rejected(ToolReason.emergencyStop);
       if (host.drivenFromBrowser) return ToolResult.rejected(ToolReason.drivenFromBrowser);
       if (_moving != null) return ToolResult.rejected(ToolReason.alreadyMoving);
       _moving = name;
@@ -426,7 +453,8 @@ class ToolExecutor {
         return ToolResult.ok('stopped');
       case BuiltinTools.look:
         if (!permissions.allowCamera) return ToolResult.rejected(ToolReason.cameraNotAllowed);
-        return _command(def, '/camera/snapshot', const {});
+        final camera = args['camera'] is String ? args['camera'] as String : _defaultCamera();
+        return _command(def, '/camera/snapshot', {if (camera != null) 'camera': camera});
       case SenseTools.findings:
         if (!permissions.allowCamera) return ToolResult.rejected(ToolReason.cameraNotAllowed);
         return senses.detections();
@@ -452,7 +480,7 @@ class ToolExecutor {
       p = ToolResult.rejected(ToolReason.cameraNotAllowed);
     } else {
       await Future<void>.delayed(const Duration(milliseconds: 300)); // until it stands still
-      p = await _command(_lookDef, '/camera/snapshot', const {});
+      p = await _command(_lookDef(), '/camera/snapshot', const {});
     }
     return ToolResult(r.status,
         reason: r.reason,
@@ -570,12 +598,30 @@ class ToolExecutor {
     final p = _pending[id];
     if (p == null || !identical(p.owner, owner)) return;
     if (status == 'accepted') return;
-    _finish(
-        id,
-        ToolResult(status,
-            reason: frames.textOf(d, 'reason'),
-            content: frames.textOf(d, 'content')));
+    var content = frames.textOf(d, 'content');
+    ToolImage? image;
+    final mime = frames.textOf(d, 'image_mime'), data = frames.textOf(d, 'image_data');
+    if (mime != null && data != null) {
+      String? dropped;
+      if (!permissions.allowCamera) {
+        dropped = 'the settings do not allow tools to see pictures';
+      } else if (!mime.startsWith('image/')) {
+        dropped = 'it was not a picture ($mime)';
+      } else if (data.length > maxImageBase64) {
+        dropped = 'it was larger than ${maxImageBase64 ~/ 1000000} MB';
+      } else {
+        image = ToolImage(mime, data);
+      }
+      if (dropped != null) {
+        content = '${content ?? ''}${content == null ? '' : ' '}(The tool sent a picture; it was left out: $dropped.)';
+        host.log('tools: a picture from an extension was left out: $dropped');
+      }
+    }
+    _finish(id, ToolResult(status, reason: frames.textOf(d, 'reason'), content: content, image: image));
   }
+
+  /// The most base64 text of a picture an extension may send with a result.
+  static const maxImageBase64 = 2000000;
 
   /// An extension left: its tools go, its calls end.
   void removeOwner(Object owner) {

@@ -59,12 +59,11 @@ void main() {
   test('robot data from one that did not say it is a device is handed on, but the server does not use it', () async {
     final x = await join(server, []), w = await web(server);
     await w.drain();
-    x.send(pub('/wheel_vels', {'left': 0.2, 'right': 0.2, 'dt': 0.1}));
+    x.send(pub('/joint_states', wheelsAt(0.2, 0.2)));
     x.send(pub('/config', {'data': '{"dc": {"wheel_separation": 0.9}}'}));
     final got = topics(await w.drain());
-    expect(got, containsAll(['/wheel_vels', '/config']));
+    expect(got, containsAll(['/joint_states', '/config']));
     expect(got.toSet().intersection({'/odom', '/joint_info', '/mobile_robot_info'}), isEmpty);
-    expect(server.robot.odom.x, 0);
   });
 
   test('/server/clients tells which topics each uses', () async {
