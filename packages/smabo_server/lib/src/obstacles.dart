@@ -8,20 +8,33 @@
 /// (or one that tells a missing floor) sends 0 when it is touched.
 ///
 /// Where each sensor sits comes from the `/sensor_info` of its device. Frame: the
-/// robot's `base_link`; x forward, y left, in m; angles in rad, left positive.
+/// robot's `base_link`; x forward, y left, z up, in m; angles in rad, yaw left
+/// positive, pitch down positive. A sensor that looks down measures how far
+/// along the floor, and does not take the floor itself for something in the way.
 library;
 
 import 'dart:math' as math;
 
 /// Where a sensor sits and which way it looks.
 class Mount {
-  const Mount(this.name, {this.x = 0, this.y = 0, this.yaw = 0});
+  const Mount(this.name, {this.x = 0, this.y = 0, this.z = 0, this.yaw = 0, this.pitch = 0});
 
   /// The `header.frame_id` of what it sends.
   final String name;
-  final double x, y, yaw;
 
-  Map<String, dynamic> toJson() => {'name': name, 'x': x, 'y': y, 'yaw': yaw};
+  /// [z]: how high above the floor (0: not known); [pitch]: how far it looks down (rad).
+  final double x, y, z, yaw, pitch;
+
+  Map<String, dynamic> toJson() => {'name': name, 'x': x, 'y': y, 'z': z, 'yaw': yaw, 'pitch': pitch};
+
+  /// A distance it measured ([r], m), as how far ahead on the floor that is;
+  /// null when that is the floor itself (it looks down, and the floor is that
+  /// far). 0 (touched, or no floor) stays 0.
+  double? ahead(double r) {
+    if (pitch <= 0 || r == 0) return r;
+    if (z > 0 && r * math.sin(pitch) >= z * 0.9) return null; // the floor, not a wall
+    return r * math.cos(pitch);
+  }
 
   /// A device's own list; null when it is not in the form of `/sensor_info`.
   static List<Mount>? parse(Map raw) {
@@ -30,7 +43,12 @@ class Mount {
     return [
       for (final s in list)
         if (s is Map && _name(s['name']) != null)
-          Mount(_name(s['name'])!, x: _num(s['x']) ?? 0, y: _num(s['y']) ?? 0, yaw: _num(s['yaw']) ?? 0)
+          Mount(_name(s['name'])!,
+              x: _num(s['x']) ?? 0,
+              y: _num(s['y']) ?? 0,
+              z: _num(s['z']) ?? 0,
+              yaw: _num(s['yaw']) ?? 0,
+              pitch: (_num(s['pitch']) ?? 0).clamp(-math.pi / 2, math.pi / 2).toDouble())
     ];
   }
 
@@ -203,7 +221,7 @@ class Obstacles {
       final m = _mounts[key] ?? Mount(key.$2, x: body.front, yaw: 0);
       if (facing(m.yaw) < 0.5) continue; // looks elsewhere
       by.add(key.$2);
-      final r = _distance(msg);
+      final r = _ahead(m, msg);
       if (r == null) continue;
       final half = (_num(msg['field_of_view']) ?? 0).clamp(0, math.pi) / 2;
       for (final a in {m.yaw - half, m.yaw, m.yaw + half}) {
@@ -258,7 +276,7 @@ class Obstacles {
       if (now - at > fresh) continue;
       final m = _mounts[key] ?? Mount(key.$2, x: body.front);
       by.add(key.$2);
-      final r = _distance(msg);
+      final r = _ahead(m, msg);
       if (r == null) continue;
       final half = (_num(msg['field_of_view']) ?? 0).clamp(0, math.pi) / 2;
       for (final a in {m.yaw - half, m.yaw, m.yaw + half}) {
@@ -266,6 +284,12 @@ class Obstacles {
       }
     }
     return Way(room, nearest, by);
+  }
+
+  /// How far ahead on the floor a `/range` reading is: null when it sees nothing, or the floor.
+  static double? _ahead(Mount m, Map msg) {
+    final r = _distance(msg);
+    return r == null ? null : m.ahead(r);
   }
 
   static double? _distance(Map msg) {

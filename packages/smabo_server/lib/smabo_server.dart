@@ -8,7 +8,6 @@ export 'src/joints.dart' show Joint, JointList;
 export 'src/server.dart' show ClientInfo, Server, serverName;
 export 'src/obstacles.dart' show BodySize, Mount, Obstacles, Toward, Way;
 export 'src/origin.dart' show admit, isLocalHost, originAllowed;
-export 'src/odometry.dart' show Odometry, OdomResult;
 export 'src/protocol.g.dart' show ServerTables;
 export 'src/gateway.dart' show WebFiles;
 export 'src/mdns.dart' show MdnsResponder;

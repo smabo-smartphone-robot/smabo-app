@@ -7,36 +7,44 @@ library;
 
 /// What one device has sent so far.
 class PartsSeen {
-  bool _left = false, _right = false;
+  final _turned = <String>{};
 
   /// It does not measure its wheels any more: what was plugged in then may be gone.
-  void forgetWheels() => _left = _right = false;
+  void forgetWheels() => _turned.clear();
 
-  void onWheelVel(Map msg) {
-    bool turned(Object? v) => v is num && v != 0;
-    _left |= turned(msg['left']);
-    _right |= turned(msg['right']);
+  /// A `/joint_states`: which of [wheels] (`wheel_joints` of `/mobile_robot_info`) turn.
+  void onJointStates(Map msg, List<String> wheels) {
+    final names = msg['name'], speed = msg['velocity'];
+    if (names is! List || speed is! List) return;
+    for (var i = 0; i < names.length && i < speed.length; i++) {
+      if (wheels.contains(names[i]) && speed[i] is num && speed[i] != 0) _turned.add(names[i] as String);
+    }
   }
 }
 
+/// A wheel's name in words: its joint without `_wheel_joint` (`left_wheel_joint`: left).
+String wheelName(String joint) => joint.endsWith('_wheel_joint') ? joint.substring(0, joint.length - 12) : joint;
+
 /// The parts in words. [sensors]: its distance sensors (the LiDAR too), and
-/// whether data comes from each now. [wheelSensors]: the
-/// robot measures its wheels now; null when it has none to tell about (it knows
-/// its own position). [servosSilent]: there are servos and they do not read
-/// their positions. [status]: the device's `GET /status`, or null.
+/// whether data comes from each now. [wheels]: the joints of the wheels it
+/// sends on `/joint_states`; [wheelSensors]: it measures them now. [servosSilent]:
+/// there are servos and they do not read their positions. [status]: the
+/// device's `GET /status`, or null.
 Map<String, String> partsInWords(
   Iterable<PartsSeen> seen, {
   required Map<String, bool> sensors,
-  required bool? wheelSensors,
+  required List<String> wheels,
+  required bool wheelSensors,
   required bool servosSilent,
   Map? status,
 }) {
   final enc = status?['encoders'];
-  String wheel(String side, bool counted) => wheelSensors != true
-      ? 'off'
-      : counted || (enc is Map && enc[side] == true)
-          ? 'counting'
-          : 'has not counted yet (the wheel has not turned, or it is not connected)';
+  String wheel(String joint) {
+    if (!wheelSensors) return 'off';
+    final counted = seen.any((s) => s._turned.contains(joint)) || (enc is Map && enc[wheelName(joint)] == true);
+    return counted ? 'counting' : 'has not counted yet (the wheel has not turned, or it is not connected)';
+  }
+
   return {
     if (status?['servo_driver'] is bool)
       'servo_driver': status!['servo_driver'] == true ? 'answers' : 'does not answer'
@@ -45,9 +53,6 @@ Map<String, String> partsInWords(
     for (final MapEntry(:key, :value) in sensors.entries)
       'distance_sensor $key': value ? 'sending' : 'nothing comes from it',
     if (sensors.isEmpty) 'distance_sensors': 'none (the LiDAR too): there is none, or it is turned off',
-    if (wheelSensors != null) ...{
-      'encoder_left': wheel('left', seen.any((s) => s._left)),
-      'encoder_right': wheel('right', seen.any((s) => s._right)),
-    },
+    for (final j in wheels) 'encoder_${wheelName(j)}': wheel(j),
   };
 }

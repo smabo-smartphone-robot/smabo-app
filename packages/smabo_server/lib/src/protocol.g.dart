@@ -2,7 +2,7 @@
 
 /// The topics the server treats in its own way. Every other one it hands to whoever asked for it.
 class ServerTables {
-  static const version = 7;
+  static const version = 8;
 
   /// Only the server says these.
   static const serverOnly = <String>{
@@ -29,11 +29,11 @@ class ServerTables {
     '/joint_info',
     '/mobile_robot_info',
     '/sensor_info',
+    '/cameras',
   };
 
   /// Data of the robot: the server uses it from devices that said what they are.
   static const robotData = <String>{
-    '/wheel_vels',
     '/odom',
     '/joint_states',
     '/scan',

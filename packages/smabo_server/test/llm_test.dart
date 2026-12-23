@@ -943,6 +943,8 @@ class _NoHost implements ToolHost {
   @override
   bool get drivenFromBrowser => false;
   @override
+  bool get emergencyStopped => false;
+  @override
   void log(String message) {}
 }
 

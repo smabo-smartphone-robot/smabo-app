@@ -51,6 +51,7 @@ Map<String, dynamic> mobileInfo(Map cfg) {
   return {
     'enabled': modes['encoder_drive'] == true || modes['dc_drive'] == true,
     'measured': modes['encoder_drive'] == true,
+    if (modes['encoder_drive'] == true) 'wheel_joints': ['left_wheel_joint', 'right_wheel_joint'],
     for (final k in const ['max_linear', 'max_angular', 'wheel_separation', 'wheel_radius'])
       if (dc[k] != null) k: dc[k],
   };

@@ -41,12 +41,8 @@ extension AppStateConfig on AppState {
             await setSendOutside('results', v as bool);
           case 'sensors.camera.send_video':
             await setSendOutside('video', v as bool);
-          case 'odometry.enabled':
-            await setOdomEnabled(v as bool);
           case 'odometry.send_odom':
             await setSendOutside('odom', v as bool);
-          case 'odometry.send_wheel_vel':
-            await setSendOutside('wheel_vel', v as bool);
           case 'speech.tts':
             if (v != settings.ttsEnabled) await toggleTts(v as bool);
           case 'speech.tts_language':

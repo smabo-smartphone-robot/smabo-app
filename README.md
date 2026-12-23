@@ -58,8 +58,8 @@ flowchart LR
 | **カメラ映像** | WebRTC で smabo-web へ映像を送信。画像処理（顔・色・ArUco・QR）もスマホで行い、結果を `/vision/detections`・`/vision/markers` で送る |
 | **音声入力** | ウェイクワード「smabo」（または顔の画面の「話しかける」ボタン）のあとの発話をスマホで文字にして `/speech_to_text` で送る |
 | **発話** | `/speech/say`（id と文章）を受信して TTS で読み上げ、吹き出しを表示。結果（話し終えた・話さなかったなど）を `/speech/say/result` に返す |
-| **オドメトリ** | マイコンの車輪の速さ（`/wheel_vels`）から位置と向きを計算して `/odom` で送る。設定の「オドメトリを計算する」でオフにできる（smabo-web にオドメトリが出なくなる） |
-| **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データ・オドメトリ・車輪の速さのうち、設定で選んだものを送る。スマホで処理した結果の代わりに元のデータ（音声・映像・車輪の速さ）を送れば、外部のプログラムが自分で処理できる |
+| **オドメトリ** | 計算はしない。機器が積分した `/odom`（smabo-mcu は自分で積分して送る）を配り、LLM のツールの走った距離に使う |
+| **外部に送信するデータ** | PC などで動く外部のプログラム（例: smabo-ros）がつながっているとき、認識した文字・画像処理の結果・映像・音声データ・オドメトリのうち、設定で選んだものを送る。スマホで処理した結果の代わりに元のデータ（音声・映像）を送れば、外部のプログラムが自分で処理できる |
 
 ---
 
@@ -103,8 +103,8 @@ flowchart LR
 
 サーバーは、届いたトピックを、`subscribe` で申し込んだ相手に配ります。トピック名は、送るときも受け取るときも同じです。
 
-- 送信: `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/vision/config`, `/speech/say/result`, `/robot_face/expression/result`
-- 受信: `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/vision/config/set`, `/webrtc/answer`
+- 送信: `/cameras`, `/battery_state`, `/imu/data`, `/gps/fix`, `/speech_to_text`, `/speech/audio`, `/vision/detections`, `/vision/markers`, `/webrtc/offer`, `/webrtc/ice_candidate`, `/phone/config`, `/vision/config`, `/speech/say/result`, `/robot_face/expression/result`
+- 受信: `/camera/snapshot`（`camera` が空か `phone` のときだけ答える）, `/robot_face/look_at`, `/robot_face/expression`, `/speech/say`, `/vision/config/set`, `/webrtc/answer`
 - 接続のたびに、送信トピックを `advertise`、受信トピックを `subscribe` します（表は `lib/core/wire/ros_compat.dart` の `RosProtocol`）
 
 カメラ映像は WebSocket ではなく WebRTC で送ります（シグナリングだけサーバーを通る）。
@@ -142,7 +142,7 @@ sequenceDiagram
               "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
   "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
               "send_text": true, "send_audio": false},
-  "odometry": {"enabled": true, "send_odom": true, "send_wheel_vel": false},
+  "odometry": {"send_odom": true},
   "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},
@@ -199,22 +199,23 @@ sequenceDiagram
 |---|---|---|---|
 | `say` | `text` | 話す | アプリの接続中 |
 | `set_expression` | `name` | 表情を変える | アプリの接続中 |
-| `get_status` | なし | 接続・部品・サーボの角度・手先の位置・オドメトリを読む | いつでも |
+| `get_status` | なし | 接続・部品・サーボの角度・手先の位置・オドメトリ・カメラ・センサーの値・電池・部品の問題・停止中かを読む | いつでも |
 | `get_distances` | なし | まわりの 8 方向の距離と、距離センサーの値を読む | LiDAR か距離センサーのデータが来ている |
 | `get_posture` | なし | スマホの傾きと、動かされているかを読む | アプリの IMU がオン |
-| `look` | なし | カメラで写真を撮る | 「カメラを見る」を許可し、カメラがオン |
+| `look` | なし（カメラが 2 台以上なら `camera`） | カメラで写真を撮る | 「カメラを見る」を許可し、カメラがオン |
 | `get_detections` | なし | 画像処理の結果を読む | 同上で、画像処理もオン |
 | `get_location` | なし | GPS の位置を読む | 「位置を知る」を許可し、GPS の位置が来ている |
 | `move` | `distance_m` | まっすぐ走る | 「ロボットを動かす」を許可し、走行の機能がオン |
-| `turn` | `angle_deg` | その場で回る | 同上 |
+| `turn` | `angle_deg` | その場で回る（その場で回れない台車にはない） | 同上 |
 | `move_sideways` | `distance_m` | 向きを変えずに横へ動く（`/mobile_robot_info` に `max_lateral` がある台車だけ） | 同上 |
-| `move_servo` | `joint`・`angle_deg` | サーボを 1 つ動かす | 「ロボットを動かす」を許可し、サーボの機能がオン |
+| `move_servo` | `joint`・`angle_deg` | サーボを 1 つ動かす（位置で動かす関節だけ） | 「ロボットを動かす」を許可し、サーボの機能がオン |
+| `spin_joint` | `joint`・`speed_percent`・`seconds` | 速さで動かす関節（360° サーボなど）を、決めた秒数（10 秒まで）回して止める | 同上で、そうした関節がある |
 | `move_arm` | `forward_m`・`left_m`・`up_m`・`photo`（関節が 4 つ以上なら `point`、6 つ以上なら `twist_deg` も） | アームの手先を、今の位置から動かす | 同上で、アームの形がわかる |
 | `move_arm_to` | `forward_m`・`left_m`・`up_m`・`photo`（同上） | アームの手先を、ロボットから見た位置へ動かす | 同上 |
 | `set_gripper` | `open_percent`・`photo` | グリッパーを開閉する | 同上 |
 | `stop` | なし | すぐに止める | 動かすツールが使えるとき |
 
-アームが 2 つ以上あるときは、`move_arm`・`move_arm_to`・`set_gripper` に `arm`（どのアームか）も要ります。smabo-ros をつなぐと増えるツールは、[smabo-ros の README](https://github.com/smabo-smartphone-robot/smabo-ros#readme) の「LLM のツール」にあります。
+アームが 2 つ以上あるときは、`move_arm`・`move_arm_to`・`set_gripper` に `arm`（どのアームか）も要ります。`/emergency_stop` で止めている間は、動かすツールを断ります。smabo-ros をつなぐと増えるツールは、[smabo-ros の README](https://github.com/smabo-smartphone-robot/smabo-ros#readme) の「LLM のツール」にあります。
 
 設定は smabo-web の「設定」タブの「LLM（会話と MCP）」で変えます（サーバーの `GET/POST /llm/config`）。項目のまとまりごとに「保存」で確定し、必須項目が空なら保存できません。オン・オフは、smabo-app の顔の画面の「LLM」ボタンでも切り替えられます。
 
@@ -395,6 +396,7 @@ Android・iOS の欄に問題がないことを確認します。
 | `record` | 発話の録音 |
 | `sensors_plus` | IMUセンサ |
 | `geolocator` | GPS |
+| `battery_plus` | スマホの電池（`/battery_state`、`location` は `phone`。つないだとき・1 分ごと・充電の状態が変わったときに送る） |
 | `permission_handler` | カメラ・マイク・位置情報パーミッション |
 | `vector_math` | クォータニオン計算（IMU/Pose） |
 | `flutter_colorpicker` | 顔カスタマイズ用カラーピッカー |

@@ -11,7 +11,9 @@
 ///
 ///   router.dart        hands what is published to whoever asked for it
 ///   robot.dart         the robot, from the devices that say what they are of
-///                      it; the odometry
+///                      it
+///   readings.dart      sensor values, batteries and the state of parts, for get_status
+///   emergency_stop.dart  the emergency stop: no command that moves is handed on
 ///   operators.dart     one operating screen drives at a time
 ///   conversation.dart  speech, the LLM and the tools
 ///   llm/               the tool layer, the conversation host, the MCP server
@@ -32,6 +34,7 @@ import 'dart:io';
 
 import 'conn.dart';
 import 'conversation.dart';
+import 'emergency_stop.dart';
 import 'frames.dart' as frames;
 import 'gateway.dart';
 import 'llm/llm_service.dart';
@@ -39,6 +42,7 @@ import 'llm/tools.dart';
 import 'operators.dart';
 import 'origin.dart';
 import 'protocol.g.dart';
+import 'readings.dart';
 import 'robot.dart';
 import 'router.dart';
 import 'speech_input.dart';
@@ -57,6 +61,8 @@ class Server {
     speech = SpeechInput(log: this.log);
     llm = LlmService(_ToolHost(this), version: version, log: this.log, speech: speech);
     robot = Robot(router, llm.tools, this.log);
+    readings = Readings(router);
+    emergencyStop = EmergencyStop(router, llm.tools, this.log);
     operators = Operators(router, llm.tools, this.log);
     Conversation(router, llm, speech, tellPeople: operators.tell);
     router.on('/hello', _onHello);
@@ -72,6 +78,8 @@ class Server {
 
   late final Router router;
   late final Robot robot;
+  late final Readings readings;
+  late final EmergencyStop emergencyStop;
   late final Operators operators;
 
   /// The tool layer, the conversation host and the MCP server (llm/).
@@ -88,9 +96,6 @@ class Server {
   /// Topics kept from everything but the operating screens: what the phone's user chose
   /// not to send outside (e.g. `/speech_to_text`).
   set withheld(Set<String> topics) => router.withheld = topics;
-
-  /// Off: `/wheel_vels` is passed on as it is and no `/odom` is made.
-  set odomEnabled(bool on) => robot.odomEnabled = on;
 
   int get port => _server?.port ?? 0;
 
@@ -243,7 +248,9 @@ class Server {
         'connected': {for (final c in router.clients) c.name}.toList(),
         'robot_connected': robot.connected,
         'driven_from_browser': operators.driving,
+        if (emergencyStop.on) 'emergency_stop': true,
         ...robot.inWords(await _deviceStatus()),
+        ...readings.inWords(),
         if (llm.tools.moving != null) 'moving': llm.tools.moving,
       };
 
@@ -289,6 +296,9 @@ class _ToolHost implements ToolHost {
 
   @override
   bool get drivenFromBrowser => server.operators.driving;
+
+  @override
+  bool get emergencyStopped => server.emergencyStop.on;
 
   @override
   void log(String message) => server.log(message);

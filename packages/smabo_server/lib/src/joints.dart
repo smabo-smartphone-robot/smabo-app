@@ -26,6 +26,8 @@ class Joint {
     this.maxSpeed,
     this.enabled = true,
     this.readsPosition = false,
+    this.continuous = false,
+    this.velocity = false,
   });
 
   final String name;
@@ -43,6 +45,12 @@ class Joint {
   /// `/joint_states` has where the joint really is (false: where it was told to go).
   final bool readsPosition;
 
+  /// Turns round and round: no [min] and [max] (both 0).
+  final bool continuous;
+
+  /// Moved by its speed (`/joint_command`), not to a position (`/joint_trajectory`).
+  final bool velocity;
+
   double get minDeg => _deg(min);
   double get maxDeg => _deg(max);
   double? get homeDeg => home == null ? null : _deg(home!);
@@ -50,9 +58,9 @@ class Joint {
 
   Map<String, dynamic> toJson() => {
         'name': name,
-        'type': revolute ? 'revolute' : 'prismatic',
-        'min': min,
-        'max': max,
+        'type': continuous ? 'continuous' : (revolute ? 'revolute' : 'prismatic'),
+        if (velocity) 'command': 'velocity',
+        if (!continuous) ...{'min': min, 'max': max},
         if (home != null) ...{'has_home': true, 'home': home},
         if (last != null) ...{'has_last': true, 'last': last},
         if (maxSpeed != null) 'max_speed': maxSpeed,
@@ -60,15 +68,19 @@ class Joint {
         'reads_position': readsPosition,
       };
 
-  /// One entry of a device's own list; null when it has no name or range.
+  /// One entry of a device's own list; null when it has no name, or no range
+  /// (a continuous joint has none).
   static Joint? parse(Object? raw) {
     if (raw is! Map) return null;
     double? n(String k) => switch (raw[k]) { final num v when v.abs() <= 1000 => v.toDouble(), _ => null };
-    final name = raw['name'], min = n('min'), max = n('max');
+    final continuous = raw['type'] == 'continuous';
+    final name = raw['name'], min = continuous ? 0.0 : n('min'), max = continuous ? 0.0 : n('max');
     if (name is! String || name.isEmpty || min == null || max == null || min > max) return null;
     return Joint(
       name,
       revolute: raw['type'] != 'prismatic',
+      continuous: continuous,
+      velocity: raw['command'] == 'velocity',
       min: min,
       max: max,
       home: raw['has_home'] == true ? n('home') : null,

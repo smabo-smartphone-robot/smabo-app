@@ -20,18 +20,6 @@ List<Map> sent(String topic, List<Map<String, dynamic>> frames) => [
         if (f['topic'] == topic) f['msg'] as Map
     ];
 
-Map<String, dynamic> odomAt(double x, double y, double yaw) => {
-      'header': {'frame_id': 'odom'},
-      'child_frame_id': 'base_link',
-      'pose': {
-        'pose': {
-          'position': {'x': x, 'y': y, 'z': 0.0},
-          'orientation': {'x': 0.0, 'y': 0.0, 'z': math.sin(yaw / 2), 'w': math.cos(yaw / 2)},
-        }
-      },
-      'twist': {'twist': {'linear': {'x': 0.0}, 'angular': {'z': 0.0}}},
-    };
-
 /// A base that is not a microcontroller with two wheels: it says what it can do on
 /// `/mobile_robot_info` and where it is on `/odom`, and goes sideways down the y axis.
 class OwnBase {
@@ -97,19 +85,18 @@ void main() {
       expect(sent('/mobile_robot_info', await after.drain()), isEmpty);
     });
 
-    test('a base that tells its own position: passed on, and nothing is worked out from /wheel_vels', () async {
+    test('a base that tells its own position: passed on as it is', () async {
       final w = await web(server), x = await ext(server), e = await mcu(server);
       await w.drain();
       e.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true}));
       e.send(pub('/odom', odomAt(1.5, -2, 0.5)));
-      e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
       final got = await w.drain();
       expect(topics(got).where((t) => t == '/odom'), hasLength(1));
       expect(got.firstWhere((f) => f['topic'] == '/odom')['msg'], odomAt(1.5, -2, 0.5));
       expect(topics(x.inbox), contains('/odom'));
       final status = jsonDecode((await call('get_status', {})).text) as Map;
       expect(status['odometry'], {'x_m': 1.5, 'y_m': -2.0, 'theta_rad': 0.5});
-      expect(status['parts'].keys, ['distance_sensors']); // no encoders or servo board to tell about
+      expect(status['parts'].keys, ['distance_sensors']); // no wheel_joints, encoders or servo board to tell about
     });
 
     test('the LLM drives such a base by its own position and within its limits', () async {

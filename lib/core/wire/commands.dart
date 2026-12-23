@@ -12,6 +12,26 @@ class CommandTopics {
   /// The server's LLM asks for a photo; the answer stays in the server.
   static const snapshot = '/camera/snapshot';
   static const snapshotResult = '/camera/snapshot/result';
+
+  /// The robot's cameras: the app tells its own ([phoneCamera]).
+  static const cameras = '/cameras';
+}
+
+/// The name of the phone's camera in `/cameras`.
+const phoneCamera = 'phone';
+
+/// `/cameras` (smabo_interfaces/Cameras): the phone's camera, fixed to the
+/// robot and looking forward, [hfovDeg] wide (the image processing's setting).
+Map<String, dynamic> phoneCameras(double hfovDeg) => {
+      'cameras': [
+        {'name': phoneCamera, 'parent': 'base_link', 'hfov': hfovDeg * 3.141592653589793 / 180},
+      ],
+    };
+
+/// Whether a `/camera/snapshot` asks for the phone's camera (no camera named, or `phone`).
+bool asksPhoneCamera(Map<String, dynamic> msg) {
+  final c = msg['camera'];
+  return c == null || c == '' || c == phoneCamera;
 }
 
 class CommandStatus {

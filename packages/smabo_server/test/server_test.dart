@@ -46,37 +46,19 @@ void main() {
     expect(topics(await e.drain()), isNot(contains('/robot_face/expression')));
   });
 
-  test('what the base says sets the odometry; /wheel_vels becomes /odom', () async {
+  test("the base's /odom and its wheels' /joint_states are handed on as they are; the server makes no /odom", () async {
     final e = await mcu(server);
     final w = await web(server);
     await w.drain(50);
-    e.send(pub('/mobile_robot_info', {'enabled': true, 'wheel_separation': 0.5}));
-    // turning in place: wz = (right - left) / separation = 0.2 / 0.5
-    e.send(pub('/wheel_vels', {'left': -0.1, 'right': 0.1, 'dt': 0.1}));
-    final got = await w.drain();
-    expect(topics(got), containsAll(['/mobile_robot_info', '/odom', '/wheel_vels']));
-    final odom = got.lastWhere((f) => f['topic'] == '/odom');
-    expect(((odom['msg'] as Map)['twist']['twist']['angular']['z'] as num), closeTo(0.4, 1e-6));
-    expect(got.lastWhere((f) => f['topic'] == '/wheel_vels')['msg'], {'left': -0.1, 'right': 0.1, 'dt': 0.1});
-  });
-
-  test('with the odometry off, /wheel_vels passes on and no /odom is made', () async {
-    final e = await mcu(server);
-    final w = await web(server);
-    final x = await ext(server);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await w.drain(0);
-    e.send(pub('/mobile_robot_info', {'enabled': true}));
-    await x.drain(50);
-    server.odomEnabled = false;
-    e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
-    for (final got in [topics(await w.drain()), topics(await x.drain())]) {
-      expect(got, contains('/wheel_vels'));
-      expect(got, isNot(contains('/odom')));
-    }
-    server.odomEnabled = true;
-    e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
-    expect(topics(await w.drain()), contains('/odom'));
+    e.send(pub('/mobile_robot_info', {'enabled': true, 'measured': true, 'wheel_separation': 0.5}));
+    e.send(pub('/joint_states', wheelsAt(-0.1, 0.1)));
+    var got = await w.drain();
+    expect(topics(got), containsAll(['/mobile_robot_info', '/joint_states']));
+    expect(topics(got), isNot(contains('/odom')));
+    expect(got.lastWhere((f) => f['topic'] == '/joint_states')['msg'], wheelsAt(-0.1, 0.1));
+    e.send(pub('/odom', odomAt(0, 0, 0.04)));
+    got = await w.drain();
+    expect(got.where((f) => f['topic'] == '/odom').map((f) => f['msg']), [odomAt(0, 0, 0.04)]);
   });
 
   test('any path connects, and changes nothing', () async {
@@ -175,11 +157,12 @@ void main() {
       await w.drain();
       await x.drain(0);
       e.send(pub('/scan', {'ranges': [1.0]}));
-      e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
+      e.send(pub('/odom', odomAt(0.01, 0, 0)));
+      e.send(pub('/joint_states', wheelsAt(0.1, 0.1)));
       a.send(pub('/imu/data', {'x': 1}));
       w.send(pub('/vision/config/set', {'data': '{}'}));
       final got = topics(await x.drain());
-      expect(got, containsAll(['/scan', '/wheel_vels', '/odom', '/imu/data']));
+      expect(got, containsAll(['/scan', '/joint_states', '/odom', '/imu/data']));
       expect(got, isNot(contains('/vision/config/set')));
 
       await e.drain(0);
@@ -267,7 +250,7 @@ void main() {
       expect(got, isNot(contains('/speech_to_text')));
     });
 
-    test('ext gets /odom and /wheel_vels unless they are withheld; web always does', () async {
+    test('ext gets /odom unless it is withheld; web always does', () async {
       final e = await mcu(server);
       final w = await web(server);
       final x = await ext(server);
@@ -276,18 +259,16 @@ void main() {
       await x.drain(0);
       e.send(pub('/mobile_robot_info', {'enabled': true}));
       await x.drain(50);
-      server.withheld = {'/wheel_vels'};
-      e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
-      var got = topics(await x.drain());
-      expect(got, contains('/odom'));
-      expect(got, isNot(contains('/wheel_vels')));
-      expect(topics(await w.drain()), containsAll(['/odom', '/wheel_vels']));
+      e.send(pub('/odom', odomAt(0.01, 0, 0)));
+      expect(topics(await x.drain()), contains('/odom'));
 
       server.withheld = {'/odom'};
-      e.send(pub('/wheel_vels', {'left': 0.1, 'right': 0.1, 'dt': 0.1}));
-      got = topics(await x.drain());
-      expect(got, contains('/wheel_vels'));
+      e.send(pub('/odom', odomAt(0.02, 0, 0)));
+      e.send(pub('/joint_states', wheelsAt(0.1, 0.1)));
+      final got = topics(await x.drain());
+      expect(got, contains('/joint_states'));
       expect(got, isNot(contains('/odom')));
+      expect(topics(await w.drain()), containsAll(['/odom', '/joint_states']));
     });
   });
 

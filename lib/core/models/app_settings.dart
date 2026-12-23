@@ -12,9 +12,7 @@ class AppSettings {
     this.sendAudio = true,
     this.sendResults = true,
     this.sendVideo = true,
-    this.odomEnabled = true,
     this.sendOdom = true,
-    this.sendWheelVel = true,
     this.language = 'auto',
     this.cameraFront = true,
     this.imuRateHz = 100,
@@ -49,16 +47,8 @@ class AppSettings {
   /// and the camera video (WebRTC).
   bool sendVideo;
 
-  /// Odometry: the server integrates smabo-mcu's `/wheel_vels` into `/odom`
-  /// (for smabo-web's drive view and outside). Off: no `/odom`; a program
-  /// outside can integrate `/wheel_vels` itself (smabo-ros `odom_source:=ros`).
-  bool odomEnabled;
-
-  /// What of it is sent outside: the odometry worked out here (`/odom`)
+  /// The base's odometry is sent outside: the `/odom` it integrated (smabo-mcu does).
   bool sendOdom;
-
-  /// and the wheel speeds it comes from (`/wheel_vels`).
-  bool sendWheelVel;
 
   /// UI language: 'auto' (follow the phone), 'en' or 'ja' (see I18n).
   String language;
@@ -133,9 +123,7 @@ class AppSettings {
         sendAudio: sendAudio,
         sendResults: sendResults,
         sendVideo: sendVideo,
-        odomEnabled: odomEnabled,
         sendOdom: sendOdom,
-        sendWheelVel: sendWheelVel,
         language: language,
         cameraFront: cameraFront,
         imuRateHz: imuRateHz,
@@ -167,9 +155,7 @@ class AppSettings {
       sendAudio: b('sendAudio', true),
       sendResults: b('sendResults', true),
       sendVideo: b('sendVideo', true),
-      odomEnabled: b('odomEnabled', true),
       sendOdom: b('sendOdom', true),
-      sendWheelVel: b('sendWheelVel', true),
       language: s('language', 'auto'),
       cameraFront: b('cameraFront', true),
       imuRateHz: i('imuRateHz', 100),
@@ -210,9 +196,7 @@ class AppSettings {
     await p.setBool('${_kPrefix}sendAudio', sendAudio);
     await p.setBool('${_kPrefix}sendResults', sendResults);
     await p.setBool('${_kPrefix}sendVideo', sendVideo);
-    await p.setBool('${_kPrefix}odomEnabled', odomEnabled);
     await p.setBool('${_kPrefix}sendOdom', sendOdom);
-    await p.setBool('${_kPrefix}sendWheelVel', sendWheelVel);
     await p.setString('${_kPrefix}language', language);
     await p.setBool('${_kPrefix}cameraFront', cameraFront);
     await p.setInt('${_kPrefix}imuRateHz', imuRateHz);

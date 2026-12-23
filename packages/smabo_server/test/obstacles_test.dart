@@ -47,7 +47,8 @@ class Robot {
       x += v * 0.025;
       turned += w * 0.025;
       final side = w * 0.13 / 2;
-      c.send(pub('/wheel_vels', {'left': v - side, 'right': v + side, 'dt': 0.025}));
+      c.send(pub('/odom', odomAt(x, 0, turned)));
+      c.send(pub('/joint_states', wheelsAt(v - side, v + side)));
       tell(x).forEach((topic, msg) => c.send(pub(topic, msg)));
     });
   }
@@ -268,7 +269,9 @@ void main() {
       await w.drain();
       describe(e, config(lidar: true));
       describe(e, config(lidar: true));
-      expect(sent(await w.drain()).single['sensors'], [{'name': 'laser', 'x': 0.0, 'y': 0.0, 'yaw': 0.0}]);
+      expect(sent(await w.drain()).single['sensors'], [
+        {'name': 'laser', 'x': 0.0, 'y': 0.0, 'z': 0.0, 'yaw': 0.0, 'pitch': 0.0}
+      ]);
       final pi = await mcu(server); // a computer with only a sensor
       pi.send(pub('/sensor_info', {'sensors': [{'name': 'door', 'x': 0.1}]}));
       pi.send(pub('/range', range('door', 0.5)));

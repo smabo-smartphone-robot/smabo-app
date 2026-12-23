@@ -41,4 +41,15 @@ void main() {
       expect(r('hi', tts: false, ignore: true, last: 'hi'), CommandReason.repeated);
     });
   });
+
+  test('the phone tells its camera, and takes only the photos asked of it', () {
+    final cams = phoneCameras(60)['cameras'] as List;
+    expect(cams.single['name'], 'phone');
+    expect(cams.single['parent'], 'base_link');
+    expect(cams.single['hfov'], closeTo(1.0472, 1e-4));
+    expect(asksPhoneCamera({'id': '1'}), true);
+    expect(asksPhoneCamera({'id': '1', 'camera': ''}), true);
+    expect(asksPhoneCamera({'id': '1', 'camera': 'phone'}), true);
+    expect(asksPhoneCamera({'id': '1', 'camera': 'hand'}), false);
+  });
 }

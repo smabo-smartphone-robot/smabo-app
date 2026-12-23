@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:smabo_server/smabo_server.dart';
 
@@ -52,7 +53,7 @@ Future<Server> startServer({WebFiles? web}) async {
 /// The topics each kind of test client reads.
 const reads = {
   'web': {
-    '/odom', '/wheel_vels', '/scan', '/range', '/pong', '/speech_to_text', '/imu/data', '/gps/fix', '/vision/config', //
+    '/odom', '/joint_states', '/scan', '/range', '/pong', '/speech_to_text', '/imu/data', '/gps/fix', '/vision/config', //
     '/vision/detections', '/vision/markers', '/webrtc/preview/offer', '/config', '/joint_info', '/mobile_robot_info',
     '/sensor_info', '/phone/config', '/speech/say/result', '/robot_face/expression/result', '/server/info',
     '/server/clients', '/llm/response',
@@ -65,7 +66,7 @@ const reads = {
   'mcu': {'/cmd_vel', '/joint_trajectory', '/ping', '/server/info'},
   'ros': {
     '/cmd_vel', '/joint_trajectory', '/robot_face/expression', '/robot_face/look_at', '/speech/say', '/odom', //
-    '/wheel_vels', '/joint_states', '/joint_info', '/mobile_robot_info', '/sensor_info', '/scan', '/range', '/config',
+    '/joint_states', '/joint_info', '/mobile_robot_info', '/sensor_info', '/scan', '/range', '/config',
     '/imu/data', '/gps/fix', '/speech_to_text', '/vision/detections', '/vision/markers', '/speech/audio',
     '/webrtc/offer', '/webrtc/ice_candidate', '/speech/say/result', '/robot_face/expression/result', '/phone/config',
     '/vision/config', '/server/info', '/tools/call', '/tools/cancel', '/tools/status', '/llm/response',
@@ -126,3 +127,24 @@ const twist = {
   'linear': {'x': 0.2, 'y': 0, 'z': 0},
   'angular': {'x': 0, 'y': 0, 'z': 0}
 };
+
+/// A `/odom` message: the robot at ([x], [y]) facing [yaw] (as smabo-mcu sends it).
+Map<String, dynamic> odomAt(double x, double y, double yaw) => {
+      'header': {'frame_id': 'odom'},
+      'child_frame_id': 'base_link',
+      'pose': {
+        'pose': {
+          'position': {'x': x, 'y': y, 'z': 0.0},
+          'orientation': {'x': 0.0, 'y': 0.0, 'z': math.sin(yaw / 2), 'w': math.cos(yaw / 2)},
+        }
+      },
+      'twist': {'twist': {'linear': {'x': 0.0}, 'angular': {'z': 0.0}}},
+    };
+
+/// The wheels' `/joint_states` (as smabo-mcu sends it): left and right at [left] and [right] m/s.
+Map<String, dynamic> wheelsAt(double left, double right, {double radius = 0.03}) => {
+      'header': {'frame_id': ''},
+      'name': ['left_wheel_joint', 'right_wheel_joint'],
+      'position': [0.0, 0.0],
+      'velocity': [left / radius, right / radius],
+    };

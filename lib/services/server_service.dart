@@ -62,13 +62,6 @@ class ServerService {
     _server?.withheld = topics;
   }
 
-  /// Whether the server works out `/odom` from smabo-mcu's `/wheel_vels`.
-  bool _odom = true;
-  set odomEnabled(bool on) {
-    _odom = on;
-    _server?.odomEnabled = on;
-  }
-
   Future<void> start() async {
     if (_server != null) return;
     WebFiles? web;
@@ -88,8 +81,7 @@ class ServerService {
     try {
       await server.start(address: InternetAddress.anyIPv4.address, port: AppSettings.serverPort);
       _server = server
-        ..withheld = _withheld
-        ..odomEnabled = _odom;
+        ..withheld = _withheld;
       error = null;
       _log('server: listening on :${AppSettings.serverPort}${webBundled ? ' (with smabo-web)' : ''}');
       final m = MdnsResponder(mdnsName, log: _log);

@@ -1,5 +1,11 @@
 /// smabo's own moving tools: drive a distance, turn by an angle, turn a servo,
-/// move the tip of an arm by a distance, open and close its gripper.
+/// move the tip of an arm by a distance, open and close its gripper, turn a
+/// joint that is moved by its speed for a while.
+///
+/// What the robot can do decides which are offered: `turn` only to a base that
+/// turns on the spot (no `min_turning_radius`), `move_sideways` only to one
+/// that tells `max_lateral`, `spin_joint` only for joints with `command:
+/// velocity`. The others leave those joints alone.
 ///
 /// The LLM only says what it wants ("30 cm forward"); how to get there is
 /// decided here, never by the LLM:
@@ -7,8 +13,8 @@
 ///   * one finite motion per call, at most [maxDistance] / [maxTurnDeg], at
 ///     low speed ([maxLinear], [maxAngular], [servoSpeedDeg]) whatever the
 ///     LLM asks for
-///   * the distance comes from the odometry (the wheel encoders' `/wheel_vels`,
-///     or the device's own `/odom`) when the robot measures them, else from the time (then it is only an estimate,
+///   * the distance comes from the odometry (the device's own `/odom`) when the
+///     robot measures it, else from the time (then it is only an estimate,
 ///     and the result says so)
 ///   * it ends early, with a stop sent at once, when someone asks ([abort]),
 ///     the wheels do not turn, or the encoders fall silent
@@ -42,8 +48,9 @@ class MotionTools {
   static const moveArm = 'move_arm';
   static const moveArmTo = 'move_arm_to';
   static const setGripper = 'set_gripper';
+  static const spinJoint = 'spin_joint';
 
-  static const all = {move, turn, moveSideways, moveServo, moveArm, moveArmTo, setGripper};
+  static const all = {move, turn, moveSideways, moveServo, moveArm, moveArmTo, setGripper, spinJoint};
 }
 
 class Motion {
@@ -65,6 +72,7 @@ class Motion {
   static const maxArmStep = 0.2; // m, each way
   static const armSpeed = 0.1; // m/s, the tip
   static const _slideSpeed = 0.05; // m/s, a sliding joint
+  static const maxSpinSeconds = 10.0;
 
   // Below these the motors may not turn at all.
   static const _minLinear = 0.05, _minAngular = 0.4;
@@ -140,10 +148,17 @@ class Motion {
   /// The servos in use and their angles (deg; null when not known).
   Map<String, double?> get servoAngles => {for (final n in _servos.keys) n: _angle(n)};
 
-  // Sliding joints are left out: the tool speaks in degrees.
+  // Sliding joints are left out: the tool speaks in degrees. So are those
+  // without a position (spin_joint moves them).
   Map<String, Joint> get _servos => {
         for (final j in _list.joints)
-          if (j.enabled && j.revolute) j.name: j
+          if (j.enabled && j.revolute && !j.continuous && !j.velocity) j.name: j
+      };
+
+  /// The joints moved by their speed (`/joint_command`).
+  Map<String, Joint> get _spinners => {
+        for (final j in _list.joints)
+          if (j.enabled && j.velocity) j.name: j
       };
 
   double? _angle(String joint) {
@@ -157,21 +172,33 @@ class Motion {
   static const _meta = {'smabo/moves': true};
 
   /// Every moving tool, also those that cannot be used now.
-  List<ToolDef> get all => [_moveDef, _turnDef, _sideDef, _servoDef(), _armDef(), _armToDef(), _gripperDef()];
+  List<ToolDef> get all =>
+      [_moveDef, _turnDef, _sideDef, _servoDef(), _armDef(), _armToDef(), _gripperDef(), _spinDef()];
 
   /// The base moves sideways (it tells `max_lateral`).
   bool get movesSideways => _robot?.maxLateral != null;
 
+  /// The base turns on the spot (it tells no `min_turning_radius`; a car-like one cannot).
+  bool get turnsOnSpot => _robot?.minTurningRadius == null;
+
   /// The ones the robot can do now (the parts they need are there and on).
   List<ToolDef> get usable => [
-        if (driveMode == 'encoder' || driveMode == 'dc') ...[_moveDef, _turnDef, if (movesSideways) _sideDef],
+        if (driveMode == 'encoder' || driveMode == 'dc') ...[
+          _moveDef,
+          if (turnsOnSpot) _turnDef,
+          if (movesSideways) _sideDef,
+        ],
         if (servosOn && _servos.isNotEmpty) _servoDef(),
+        if (servosOn && _spinners.isNotEmpty) _spinDef(),
         if (servosOn && _arms.isNotEmpty) ...[_armDef(), _armToDef()],
         if (servosOn && _grippers.isNotEmpty) _gripperDef(),
       ];
 
   // ── the arms ────────────────────────────────────────────────────────────
-  Map<String, Joint> get _powered => {for (final j in _list.joints) if (j.enabled) j.name: j};
+  Map<String, Joint> get _powered => {
+        for (final j in _list.joints)
+          if (j.enabled && !j.continuous && !j.velocity) j.name: j
+      };
 
   /// The arms whose joints are all there and powered.
   Map<String, ArmShape> get _arms {
@@ -228,6 +255,16 @@ class Motion {
           if (grippers.containsKey(a.name)) 'gripper_open_percent': _openPercent(a)?.round(),
         }
     };
+  }
+
+  /// Where the tip of [arm] is now (m, the robot's directions), for a camera on it; null when not known.
+  Map<String, double>? tipOf(Object? arm) {
+    final a = servosOn ? _arms[arm] : null;
+    final at = a == null ? null : _armAt(a);
+    if (a == null || at == null) return null;
+    final p = _solver(a).pose(at).at;
+    double r(double v) => double.parse(v.toStringAsFixed(3));
+    return {'forward': r(p.$1), 'left': r(p.$2), 'up': r(p.$3)};
   }
 
   static Map<String, dynamic> _whichArm(Map<String, ArmShape> arms) => {
@@ -440,6 +477,54 @@ class Motion {
     );
   }
 
+  ToolDef _spinDef() {
+    final s = _spinners;
+    return ToolDef(
+      MotionTools.spinJoint,
+      'Turn one of the robot\'s joints that turn round and round (a turntable, a wheel of a tool) for a while, then stop it. '
+          'It has no position: only how fast and how long. Call it only when the person asked for it.',
+      {
+        'type': 'object',
+        'properties': {
+          'joint': {'type': 'string', 'description': 'The joint\'s name', if (s.isNotEmpty) 'enum': s.keys.toList()},
+          'speed_percent': {
+            'type': 'number',
+            'minimum': -100,
+            'maximum': 100,
+            'description': 'How fast, of its top speed; negative turns the other way',
+          },
+          'seconds': {'type': 'number', 'minimum': 0, 'maximum': maxSpinSeconds, 'description': 'How long'},
+        },
+        'required': ['joint', 'speed_percent', 'seconds'],
+      },
+      _meta,
+    );
+  }
+
+  /// Turn [joint] at [percent] of its top speed for [seconds], sending the
+  /// command every [tick] (the device stops it when they stop coming).
+  Future<ToolResult> _spin(String joint, double percent, double seconds) async {
+    if (!servosOn) return ToolResult.rejected(ToolReason.servosOff);
+    final spec = _spinners[joint];
+    if (spec == null) return ToolResult.rejected('${ToolReason.invalidArgs}: no joint $joint that turns by its speed');
+    final top = spec.maxSpeed ?? 2 * math.pi;
+    final speed = top * percent.clamp(-100, 100) / 100;
+    final end = _clock.elapsed + Duration(microseconds: (seconds.clamp(0, maxSpinSeconds) * 1e6).round());
+    try {
+      while (_clock.elapsed < end) {
+        if (_abort case final why?) {
+          return ToolResult('aborted', reason: why, content: '${ToolReason.explain('aborted', why)}; $joint stopped');
+        }
+        send(frames.jointCommand(joint, speed));
+        await Future<void>.delayed(tick);
+      }
+    } finally {
+      send(frames.jointCommand(joint, 0));
+    }
+    return ToolResult.ok('$joint turned for ${seconds.toStringAsFixed(1)} s at ${percent.round()} % of its top speed, then stopped '
+        '(nothing measured it)');
+  }
+
   // ── running ─────────────────────────────────────────────────────────────
   /// End the motion running now: the stop goes out at once.
   void abort(String reason) {
@@ -461,7 +546,12 @@ class Motion {
           if (!movesSideways) return ToolResult.rejected('${ToolReason.invalidArgs}: this robot does not move sideways');
           return await _drive(arg('distance_m'), turn: false, side: true);
         case MotionTools.turn:
+          if (!turnsOnSpot) {
+            return ToolResult.rejected('${ToolReason.invalidArgs}: this robot cannot turn on the spot (it turns like a car)');
+          }
           return await _drive(arg('angle_deg') * math.pi / 180, turn: true);
+        case MotionTools.spinJoint:
+          return await _spin(args['joint'] as String, arg('speed_percent'), arg('seconds'));
         case MotionTools.moveServo:
           return await _servo(args['joint'] as String, arg('angle_deg'));
         case MotionTools.moveArm:
