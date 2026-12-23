@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 
 import 'mcu_info.dart';
 import 'helpers.dart';
-import 'motion_test.dart' show robot, data;
+import 'motion_test.dart' show robot, data, until;
 
 final arm = smaboArm;
 Map<String, Joint> joints([double limit = math.pi / 2]) =>
@@ -14,6 +14,27 @@ Map<String, Joint> joints([double limit = math.pi / 2]) =>
 Map<String, double> at(double a, double b, double c) => {'arm_joint_1': a, 'arm_joint_2': b, 'arm_joint_3': c};
 double far(Vec a, Vec b) =>
     math.sqrt(math.pow(a.$1 - b.$1, 2) + math.pow(a.$2 - b.$2, 2) + math.pow(a.$3 - b.$3, 2));
+
+double deg(Vec a, Vec b) {
+  double len(Vec v) => math.sqrt(v.$1 * v.$1 + v.$2 * v.$2 + v.$3 * v.$3);
+  return math.acos(((a.$1 * b.$1 + a.$2 * b.$2 + a.$3 * b.$3) / len(a) / len(b)).clamp(-1.0, 1.0)) * 180 / math.pi;
+}
+
+/// A 6-axis arm like many: waist, shoulder, elbow, then a wrist that turns,
+/// bends and turns. [n] leaves out the last joints (5: no last turn).
+ArmShape sixAxis([int n = 6]) {
+  final steps = [
+    ArmStep((0, 0, 0.1), joint: 'j1'),
+    ArmStep((0, 0, 0.05), joint: 'j2', axis: (0, 1, 0)),
+    ArmStep((0, 0, 0.2), joint: 'j3', axis: (0, 1, 0)),
+    ArmStep((0, 0, 0.15), joint: 'j4'),
+    ArmStep((0, 0, 0.05), joint: 'j5', axis: (0, 1, 0)),
+    ArmStep((0, 0, 0.03), joint: 'j6'),
+  ];
+  return ArmShape('six', [...steps.take(n), ArmStep((0, 0, 0.06))]);
+}
+
+Map<String, Joint> sixJoints(ArmShape a) => {for (final n in a.joints) n: Joint(n, min: -math.pi, max: math.pi)};
 
 Map<String, dynamic> armConfig({bool gripper = true, bool extra = false}) => {
       'modes': {'servos': true, 'encoder_drive': true},
@@ -100,6 +121,70 @@ void main() {
     });
   });
 
+  group('which way the tip points', () {
+    test('by joints: 3 cannot choose, 4 and 5 point, 6 also twist; smabo\'s arm points along its last step', () {
+      expect([for (final n in [3, 4, 5, 6, 7]) (ArmSolver.canPoint(n), ArmSolver.canTwist(n))],
+          [(false, false), (true, false), (true, false), (true, true), (true, true)]);
+      final s = ArmSolver(arm, joints());
+      expect(s.joints, 3);
+      final up = s.pose(at(0, 0, 0));
+      expect(deg(up.point, (0.0125, 0.0012, 0.06745)), lessThan(0.01)); // the last step's way
+      expect(deg(s.pose(at(0, math.pi / 2, 0)).point, (1, 0, 0)), lessThan(12)); // tipped to the front
+    });
+
+    test('6 axes: there, pointing down or forward; twisted by an angle', () {
+      final a = sixAxis(), s = ArmSolver(a, sixJoints(a));
+      final from = {'j1': 0.0, 'j2': 0.3, 'j3': 0.8, 'j4': 0.0, 'j5': 0.6, 'j6': 0.0};
+      for (final (way, target) in [('down', (0.3, 0.05, 0.15)), ('forward', (0.32, -0.04, 0.3))]) {
+        final plan = s.planPose(from, target, point: pointings[way]);
+        expect(plan.path, isNotEmpty, reason: way);
+        final end = s.pose(plan.path.last);
+        expect(far(end.at, target), lessThan(0.0011), reason: way);
+        expect(deg(end.point, pointings[way]!), lessThan(ArmSolver.pointNear), reason: way);
+      }
+      final was = s.pose(from);
+      final plan = s.planPose(from, was.at, twist: math.pi / 6);
+      final end = s.pose(plan.path.last);
+      expect(far(end.at, was.at), lessThan(0.0011));
+      expect(deg(end.point, was.point), lessThan(ArmSolver.pointNear));
+      expect(deg(end.side, was.side), closeTo(30, ArmSolver.pointNear));
+      // the way it was pointing, kept on a move
+      final keep = s.planPose(from, (was.at.$1 - 0.03, was.at.$2, was.at.$3), point: was.point);
+      expect(deg(s.pose(keep.path.last).point, was.point), lessThan(ArmSolver.pointNear));
+    });
+
+    test('5 axes points down; 4 in a plane cannot point sideways where it reaches', () {
+      final five = sixAxis(5), s5 = ArmSolver(five, sixJoints(five));
+      final from = {'j1': 0.0, 'j2': 0.3, 'j3': 0.8, 'j4': 0.0, 'j5': 0.6};
+      final down = s5.planPose(from, (0.28, 0.1, 0.12), point: pointings['down']);
+      expect(deg(s5.pose(down.path.last).point, (0, 0, -1)), lessThan(ArmSolver.pointNear));
+
+      final four = ArmShape('four', [
+        ArmStep((0, 0, 0.1), joint: 'a'),
+        ArmStep((0, 0, 0.05), joint: 'b', axis: (0, 1, 0)),
+        ArmStep((0, 0, 0.15), joint: 'c', axis: (0, 1, 0)),
+        ArmStep((0, 0, 0.15), joint: 'd', axis: (0, 1, 0)),
+        ArmStep((0, 0, 0.05)),
+      ]);
+      final s4 = ArmSolver(four, sixJoints(four));
+      final q = {'a': 0.0, 'b': 0.4, 'c': 0.8, 'd': 0.6};
+      expect(s4.planPose(q, (0.2, 0, 0.1), point: pointings['down']).path, isNotEmpty);
+      final side = s4.planPose(q, (0.2, 0, 0.1), point: pointings['left']);
+      expect(side.path, isEmpty);
+      expect(side.cannotPoint, isTrue);
+      expect(s4.planPose(q, (2, 0, 0), point: pointings['down']).nearest, isNotNull); // too far is still too far
+    });
+
+    test('approach: told in the JSON, kept there and back; all 0 is not told; a broken one leaves the arm out', () {
+      final a = ArmShape('x', sixAxis().steps, approach: (1, 0, 0));
+      expect(ArmShape.parse(a.toJson())!.approach, (1.0, 0.0, 0.0));
+      final zero = ArmShape.parse({...a.toJson(), 'approach': [0, 0, 0]}); // as a ROS message sends "not told"
+      expect(zero, isNotNull);
+      expect(zero!.approach, isNull);
+      expect(ArmShape.parse({...a.toJson(), 'approach': 'x'}), isNull);
+    });
+  });
+
   test('the list of joints: an arm is merged with its device', () {
     expect(JointList.parse(jointInfo(armConfig()))!.arms.single.name, 'arm');
     final own = JointList.parse({
@@ -171,6 +256,51 @@ void main() {
       expect(await names(), isNot(contains(MotionTools.moveArm)));
       expect((await call(MotionTools.moveArm, {'up_m': 0.01})).reason, ToolReason.noArm);
       await r.close();
+    });
+
+    test('move_arm_to: to a place; smabo\'s arm is not offered a way to point; at most 0.2 m from now', () async {
+      final r = await robot(server, cfg: armConfig());
+      final def = (await server.llm.tools.list()).firstWhere((t) => t.name == MotionTools.moveArmTo);
+      expect((def.inputSchema['properties'] as Map).keys, isNot(contains('point')));
+      expect(def.description, contains('cannot choose which way the gripper points'));
+      final now = ArmSolver(arm, joints()).tip(at(0, 40 * math.pi / 180, 50 * math.pi / 180));
+      final res = await call(MotionTools.moveArmTo, {'forward_m': now.$1, 'left_m': now.$2 + 0.01, 'up_m': now.$3 + 0.02});
+      expect(res.ok, isTrue, reason: res.text);
+      expect(res.text, contains('0.020 m up'));
+      expect((await call(MotionTools.moveArmTo, {'forward_m': now.$1, 'left_m': now.$2, 'up_m': now.$3, 'point': 'down'})).reason,
+          contains('cannot choose which way'));
+      expect((await call(MotionTools.moveArmTo, {'forward_m': now.$1 + 0.3, 'left_m': now.$2, 'up_m': now.$3})).reason,
+          contains('at most 0.2 m'));
+      expect((await call(BuiltinTools.getStatus, {})).text, contains('"tip_points"'));
+      await r.close();
+    });
+
+    test('a 6-axis arm of another device: point and twist_deg are offered and work', () async {
+      final dev = await mcu(server);
+      final six = sixAxis();
+      dev.send(pub('/joint_info', {
+        'enabled': true,
+        'joints': [
+          for (final n in six.joints) {'name': n, 'type': 'revolute', 'min': -3.14, 'max': 3.14, 'enabled': true}
+        ],
+        'arms': [six.toJson()],
+      }));
+      final from = {'j1': 0.0, 'j2': 0.3, 'j3': 0.8, 'j4': 0.0, 'j5': 0.6, 'j6': 0.0};
+      dev.send(pub('/joint_states', {'name': from.keys.toList(), 'position': from.values.toList()}));
+      await until(() => server.llm.tools.motion.servosOn);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final def = (await server.llm.tools.list()).firstWhere((t) => t.name == MotionTools.moveArmTo);
+      expect((def.inputSchema['properties'] as Map).keys, containsAll(['point', 'twist_deg']));
+      // too high to point down there (the wrist cannot reach above it)
+      final tip = ArmSolver(six, sixJoints(six)).tip(from);
+      final no = await call(MotionTools.moveArmTo, {'forward_m': tip.$1, 'left_m': tip.$2, 'up_m': tip.$3 - 0.05, 'point': 'down'});
+      expect(no.reason, ToolReason.armCannotPoint);
+      final res = await call(MotionTools.moveArmTo, {'forward_m': 0.25, 'left_m': 0.0, 'up_m': 0.25, 'point': 'down'});
+      expect(res.ok, isTrue, reason: res.text);
+      expect(res.text, contains('pointing down'));
+      final turn = await call(MotionTools.moveArm, {'twist_deg': 20});
+      expect(turn.ok, isTrue, reason: turn.text);
+      await dev.close();
     });
 
     test('stop ends it on the way', () async {

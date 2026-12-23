@@ -16,6 +16,7 @@ class MobileRobot {
     this.measured = false,
     this.maxLinear,
     this.maxAngular,
+    this.maxLateral,
     this.wheelSeparation,
     this.wheelRadius,
     this.odomFrame,
@@ -33,6 +34,9 @@ class MobileRobot {
   /// Its speed limits, when known (m/s, rad/s).
   final double? maxLinear, maxAngular;
 
+  /// How fast it moves sideways (m/s; `linear.y` of `/cmd_vel`); null: it does not.
+  final double? maxLateral;
+
   /// For a base with a left and a right wheel: to work out `/odom` from `/wheel_vels`.
   final double? wheelSeparation, wheelRadius;
 
@@ -49,6 +53,7 @@ class MobileRobot {
         'measured': measured,
         if (maxLinear != null) 'max_linear': maxLinear,
         if (maxAngular != null) 'max_angular': maxAngular,
+        if (maxLateral != null) 'max_lateral': maxLateral,
         if (wheelSeparation != null) 'wheel_separation': wheelSeparation,
         if (wheelRadius != null) 'wheel_radius': wheelRadius,
         if (odomFrame != null) 'odom_frame': odomFrame,
@@ -65,6 +70,7 @@ class MobileRobot {
         measured: raw['measured'] == true,
         maxLinear: _positive(raw['max_linear']),
         maxAngular: _positive(raw['max_angular']),
+        maxLateral: _positive(raw['max_lateral']),
         wheelSeparation: _positive(raw['wheel_separation']),
         wheelRadius: _positive(raw['wheel_radius']),
         odomFrame: _text(raw['odom_frame']),

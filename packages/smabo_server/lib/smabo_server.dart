@@ -2,11 +2,11 @@
 library;
 
 export 'src/control.dart' show Control, controlTopics, isStop;
-export 'src/arm.dart' show ArmPlan, ArmShape, ArmSolver, ArmStep, Gripper, KeepOut, Vec;
+export 'src/arm.dart' show ArmPlan, ArmShape, ArmSolver, ArmStep, Gripper, KeepOut, TipPose, Vec, pointings;
 export 'src/mobile_robot.dart' show MobileRobot;
 export 'src/joints.dart' show Joint, JointList;
 export 'src/server.dart' show ClientInfo, Server, serverName;
-export 'src/obstacles.dart' show BodySize, Mount, Obstacles, Way;
+export 'src/obstacles.dart' show BodySize, Mount, Obstacles, Toward, Way;
 export 'src/origin.dart' show admit, isLocalHost, originAllowed;
 export 'src/odometry.dart' show Odometry, OdomResult;
 export 'src/protocol.g.dart' show ServerTables;

@@ -142,6 +142,7 @@ class ToolReason {
   static const armUnknown = 'arm_position_unknown';
   static const armOutOfReach = 'out_of_reach';
   static const armHitsBody = 'arm_would_hit_the_robot';
+  static const armCannotPoint = 'cannot_point_that_way';
 
   static const _meaning = {
     movesNotAllowed: 'the settings do not allow tools to move the robot',
@@ -170,6 +171,7 @@ class ToolReason {
     armUnknown: 'nothing has told where the arm\'s joints are',
     armOutOfReach: 'the tip of the arm cannot get there',
     armHitsBody: 'the arm would go into the robot\'s own body on the way; it did not move',
+    armCannotPoint: 'the tip can get there, but not pointing that way',
   };
 
   /// What the LLM reads when a call did not succeed.
@@ -570,12 +572,30 @@ class ToolExecutor {
     final p = _pending[id];
     if (p == null || !identical(p.owner, owner)) return;
     if (status == 'accepted') return;
-    _finish(
-        id,
-        ToolResult(status,
-            reason: frames.textOf(d, 'reason'),
-            content: frames.textOf(d, 'content')));
+    var content = frames.textOf(d, 'content');
+    ToolImage? image;
+    final mime = frames.textOf(d, 'image_mime'), data = frames.textOf(d, 'image_data');
+    if (mime != null && data != null) {
+      String? dropped;
+      if (!permissions.allowCamera) {
+        dropped = 'the settings do not allow tools to see pictures';
+      } else if (!mime.startsWith('image/')) {
+        dropped = 'it was not a picture ($mime)';
+      } else if (data.length > maxImageBase64) {
+        dropped = 'it was larger than ${maxImageBase64 ~/ 1000000} MB';
+      } else {
+        image = ToolImage(mime, data);
+      }
+      if (dropped != null) {
+        content = '${content ?? ''}${content == null ? '' : ' '}(The tool sent a picture; it was left out: $dropped.)';
+        host.log('tools: a picture from an extension was left out: $dropped');
+      }
+    }
+    _finish(id, ToolResult(status, reason: frames.textOf(d, 'reason'), content: content, image: image));
   }
+
+  /// The most base64 text of a picture an extension may send with a result.
+  static const maxImageBase64 = 2000000;
 
   /// An extension left: its tools go, its calls end.
   void removeOwner(Object owner) {

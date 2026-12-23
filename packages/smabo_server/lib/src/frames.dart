@@ -82,9 +82,10 @@ String odom(OdomResult r) {
 /// A zero `/cmd_vel` (stops the robot).
 String stopFrame() => twist(0, 0);
 
-/// `/cmd_vel`: forward speed (m/s) and turning speed (rad/s, positive to the left).
-String twist(double forward, double turn) => pub('/cmd_vel', {
-      'linear': {'x': forward, 'y': 0.0, 'z': 0.0},
+/// `/cmd_vel`: forward speed (m/s), turning speed (rad/s, positive to the
+/// left) and, for a base that moves sideways, [side] (m/s, positive to the left).
+String twist(double forward, double turn, {double side = 0}) => pub('/cmd_vel', {
+      'linear': {'x': forward, 'y': side, 'z': 0.0},
       'angular': {'x': 0.0, 'y': 0.0, 'z': turn},
     });
 

@@ -13,8 +13,9 @@
 ///   * it ends early, with a stop sent at once, when someone asks ([abort]),
 ///     the wheels do not turn, or the encoders fall silent
 ///   * driving straight, it slows down for and stops [keepRoom] before what any
-///     distance sensor sees (obstacles.dart); it does not go around, and a turn
-///     does not look
+///     distance sensor sees (obstacles.dart); turning on the spot, it stops when
+///     something comes within [turnRoom] of the circle its corners sweep. It
+///     does not go around
 ///   * a drive command is sent every [tick]: if the server itself stops, the
 ///     smabo-mcu stops the motors by its own timeout (`dc.cmd_timeout`)
 ///
@@ -36,11 +37,13 @@ import 'tools.dart';
 class MotionTools {
   static const move = 'move';
   static const turn = 'turn';
+  static const moveSideways = 'move_sideways';
   static const moveServo = 'move_servo';
   static const moveArm = 'move_arm';
+  static const moveArmTo = 'move_arm_to';
   static const setGripper = 'set_gripper';
 
-  static const all = {move, turn, moveServo, moveArm, setGripper};
+  static const all = {move, turn, moveSideways, moveServo, moveArm, moveArmTo, setGripper};
 }
 
 class Motion {
@@ -58,6 +61,7 @@ class Motion {
   static const maxAngular = 1.0; // rad/s
   static const servoSpeedDeg = 60.0; // deg/s
   static const keepRoom = 0.10; // m, left between the robot and what is in its way
+  static const turnRoom = 0.03; // m, left between what the corners sweep in a turn and what is near
   static const maxArmStep = 0.2; // m, each way
   static const armSpeed = 0.1; // m/s, the tip
   static const _slideSpeed = 0.05; // m/s, a sliding joint
@@ -72,7 +76,7 @@ class Motion {
   (double, double, double)? _pose; // from the odometry: m, m, rad
   JointList _list = const JointList([], enabled: false);
   final Map<String, double> _joints = {}; // deg
-  double _forward = 0, _turned = 0; // since the motion began: m, rad
+  double _forward = 0, _side = 0, _turned = 0; // since the motion began: m (side: + left), rad
   final _clock = Stopwatch()..start();
   Duration _lastOdom = Duration.zero;
 
@@ -81,7 +85,8 @@ class Motion {
   String? _abort;
 
   bool get moving => _running != null;
-  bool get driving => _running == MotionTools.move || _running == MotionTools.turn;
+  bool get driving =>
+      _running == MotionTools.move || _running == MotionTools.turn || _running == MotionTools.moveSideways;
   bool get movingServo => moving && !driving;
 
   // ── what the robot says ─────────────────────────────────────────────────
@@ -107,6 +112,7 @@ class Motion {
     final turned = math.atan2(math.sin(now.$3 - was.$3), math.cos(now.$3 - was.$3));
     final heading = was.$3 + turned / 2;
     _forward += (now.$1 - was.$1) * math.cos(heading) + (now.$2 - was.$2) * math.sin(heading);
+    _side += -(now.$1 - was.$1) * math.sin(heading) + (now.$2 - was.$2) * math.cos(heading);
     _turned += turned;
   }
 
@@ -151,13 +157,16 @@ class Motion {
   static const _meta = {'smabo/moves': true};
 
   /// Every moving tool, also those that cannot be used now.
-  List<ToolDef> get all => [_moveDef, _turnDef, _servoDef(), _armDef(), _gripperDef()];
+  List<ToolDef> get all => [_moveDef, _turnDef, _sideDef, _servoDef(), _armDef(), _armToDef(), _gripperDef()];
+
+  /// The base moves sideways (it tells `max_lateral`).
+  bool get movesSideways => _robot?.maxLateral != null;
 
   /// The ones the robot can do now (the parts they need are there and on).
   List<ToolDef> get usable => [
-        if (driveMode == 'encoder' || driveMode == 'dc') ...[_moveDef, _turnDef],
+        if (driveMode == 'encoder' || driveMode == 'dc') ...[_moveDef, _turnDef, if (movesSideways) _sideDef],
         if (servosOn && _servos.isNotEmpty) _servoDef(),
-        if (servosOn && _arms.isNotEmpty) _armDef(),
+        if (servosOn && _arms.isNotEmpty) ...[_armDef(), _armToDef()],
         if (servosOn && _grippers.isNotEmpty) _gripperDef(),
       ];
 
@@ -208,7 +217,14 @@ class Motion {
         a.name: {
           if (arms.containsKey(a.name))
             if (_armAt(a) case final at?)
-              if (_solver(a).tip(at) case final p) 'tip_m': {'forward': r(p.$1), 'left': r(p.$2), 'up': r(p.$3)},
+              if (_solver(a).pose(at) case final p) ...{
+                'tip_m': {'forward': r(p.at.$1), 'left': r(p.at.$2), 'up': r(p.at.$3)},
+                'tip_points': {
+                  'forward': double.parse(p.point.$1.toStringAsFixed(2)),
+                  'left': double.parse(p.point.$2.toStringAsFixed(2)),
+                  'up': double.parse(p.point.$3.toStringAsFixed(2)),
+                },
+              },
           if (grippers.containsKey(a.name)) 'gripper_open_percent': _openPercent(a)?.round(),
         }
     };
@@ -225,26 +241,89 @@ class Motion {
     }
   };
 
-  ToolDef _armDef() {
+  /// The most joints any arm has that moves its tip.
+  int get _armJoints => _arms.values.fold(0, (n, a) => math.max(n, a.joints.length));
+
+  /// `point` and `twist_deg`, for arms with joints enough to choose them.
+  Map<String, dynamic> _poseArgs() {
+    final n = _armJoints;
+    return {
+      if (ArmSolver.canPoint(n))
+        'point': {
+          'type': 'string',
+          'enum': pointings.keys.toList(),
+          'description': 'Which way the gripper points when it gets there (the robot\'s own directions). '
+              'Leave it out to let it point any way.${ArmSolver.canTwist(n) ? '' : ' Some places cannot be reached pointing some ways'}',
+        },
+      if (ArmSolver.canTwist(n))
+        'twist_deg': {
+          'type': 'number',
+          'minimum': -180,
+          'maximum': 180,
+          'description': 'Degrees to twist the gripper about the way it points, from how it is now; positive is counter-clockwise looking from behind it',
+        },
+    };
+  }
+
+  String _poseText() {
+    final n = _armJoints;
+    return ArmSolver.canTwist(n)
+        ? 'It can choose which way the gripper points and how it is twisted. '
+        : ArmSolver.canPoint(n)
+            ? 'It can choose which way the gripper points, at some places. '
+            : 'It cannot choose which way the gripper points. ';
+  }
+
+  ToolDef _armToDef() {
     final arms = _arms;
+    Map<String, dynamic> at(String text) => {'type': 'number', 'minimum': -1, 'maximum': 1, 'description': 'Metres $text'};
+    return ToolDef(
+      MotionTools.moveArmTo,
+      'Move the tip of the robot\'s arm (between the fingers of its gripper) to a place, measured from the middle of the robot\'s bottom '
+          'in the robot\'s own directions; at most ${maxArmStep.toStringAsFixed(1)} m each way from where it is now. '
+          'It does not look for obstacles. ${_poseText()}Call it only when the person asked for it.'
+          '${_tipNow(arms)}',
+      {
+        'type': 'object',
+        'properties': {
+          'forward_m': at('forward of the middle of the robot; negative is behind'),
+          'left_m': at('to the robot\'s left; negative is to its right'),
+          'up_m': at('above the robot\'s bottom'),
+          ..._poseArgs(),
+          ..._whichArm(arms),
+          ..._photo,
+        },
+        'required': ['forward_m', 'left_m', 'up_m', if (arms.length > 1) 'arm'],
+      },
+      _meta,
+    );
+  }
+
+  String _tipNow(Map<String, ArmShape> arms) {
     final now = [
       for (final a in arms.values)
         if (_armAt(a) case final at?) '${arms.length > 1 ? '${a.name}: ' : ''}${_point(_solver(a).tip(at))}'
     ];
+    return now.isEmpty ? '' : ' The tip is now at ${now.join('; ')} from the middle of the robot\'s bottom.';
+  }
+
+  ToolDef _armDef() {
+    final arms = _arms;
     Map<String, dynamic> way(String text) =>
         {'type': 'number', 'minimum': -maxArmStep, 'maximum': maxArmStep, 'description': 'Metres $text (0.03 = 3 cm)'};
     return ToolDef(
       MotionTools.moveArm,
       'Move the tip of the robot\'s arm (between the fingers of its gripper) by a distance from where it is now. '
-          'Directions are the robot\'s own. It does not look for obstacles, and it cannot choose which way the gripper points. '
+          'Directions are the robot\'s own. It does not look for obstacles. ${_poseText()}'
           'Call it only when the person asked for it.'
-          '${now.isEmpty ? '' : ' The tip is now at ${now.join('; ')} from the middle of the robot\'s bottom.'}',
+          '${_tipNow(arms)}',
       {
         'type': 'object',
         'properties': {
           'forward_m': way('forward; negative is backward'),
           'left_m': way('to the robot\'s left; negative is to its right'),
           'up_m': way('up; negative is down'),
+          ..._poseArgs(),
           ..._whichArm(arms),
           ..._photo,
         },
@@ -297,9 +376,31 @@ class Motion {
     _meta,
   );
 
+  static final _sideDef = ToolDef(
+    MotionTools.moveSideways,
+    'Drive the robot sideways by a distance without turning, then stop (only a base with mecanum or omni wheels can). '
+        'It stops early before what a LiDAR or distance sensor sees on that side, if the robot has one. '
+        'Call it only when the person asked the robot to move.',
+    {
+      'type': 'object',
+      'properties': {
+        'distance_m': {
+          'type': 'number',
+          'minimum': -maxDistance,
+          'maximum': maxDistance,
+          'description': 'Metres; positive is to the robot\'s left, negative is to its right (0.2 = 20 cm to the left)',
+        }
+      },
+      'required': ['distance_m'],
+    },
+    _meta,
+  );
+
   static final _turnDef = ToolDef(
     MotionTools.turn,
-    'Turn the robot on the spot by an angle, then stop. It does not look for obstacles. Call it only when the person asked the robot to move.',
+    'Turn the robot on the spot by an angle, then stop. '
+        'It stops early when a LiDAR or distance sensor sees something near enough for the robot\'s corners to hit, if the robot has one. '
+        'Call it only when the person asked the robot to move.',
     {
       'type': 'object',
       'properties': {
@@ -356,13 +457,18 @@ class Motion {
       switch (name) {
         case MotionTools.move:
           return await _drive(arg('distance_m'), turn: false);
+        case MotionTools.moveSideways:
+          if (!movesSideways) return ToolResult.rejected('${ToolReason.invalidArgs}: this robot does not move sideways');
+          return await _drive(arg('distance_m'), turn: false, side: true);
         case MotionTools.turn:
           return await _drive(arg('angle_deg') * math.pi / 180, turn: true);
         case MotionTools.moveServo:
           return await _servo(args['joint'] as String, arg('angle_deg'));
         case MotionTools.moveArm:
+        case MotionTools.moveArmTo:
           double by(String k) => (args[k] as num? ?? 0).toDouble();
-          return await _moveArm(args['arm'] as String?, (by('forward_m'), by('left_m'), by('up_m')));
+          return await _moveArm(args['arm'] as String?, (by('forward_m'), by('left_m'), by('up_m')),
+              to: name == MotionTools.moveArmTo, point: args['point'] as String?, twistDeg: (args['twist_deg'] as num?)?.toDouble());
         case MotionTools.setGripper:
           return await _setGripper(args['arm'] as String?, arg('open_percent'));
       }
@@ -373,21 +479,21 @@ class Motion {
     }
   }
 
-  Future<ToolResult> _drive(double target, {required bool turn}) async {
+  Future<ToolResult> _drive(double target, {required bool turn, bool side = false}) async {
     final mode = driveMode;
     if (mode == null) return ToolResult.rejected(ToolReason.noRobot);
     if (mode == 'off') return ToolResult.rejected(ToolReason.driveOff);
     final measured = mode == 'encoder';
     final top = turn
         ? math.min(maxAngular, _robot?.maxAngular ?? maxAngular)
-        : math.min(maxLinear, _robot?.maxLinear ?? maxLinear);
+        : math.min(maxLinear, (side ? _robot?.maxLateral : _robot?.maxLinear) ?? maxLinear);
     if (top <= 0) return ToolResult.rejected(ToolReason.driveOff);
     final slowest = math.min(top, turn ? _minAngular : _minLinear);
     final goal = target.abs(), sign = target < 0 ? -1.0 : 1.0;
     final close = turn ? 0.02 : 0.005; // rad, m
     final step = turn ? 0.03 : 0.005; // less than this is standing still
 
-    _forward = _turned = 0;
+    _forward = _side = _turned = 0;
     final start = _clock.elapsed;
     _lastOdom = start;
     final planned = Duration(microseconds: (goal / top * 1e6).round());
@@ -400,11 +506,15 @@ class Motion {
     final watching = <String>{};
 
     double done() => measured
-        ? (turn ? _turned : _forward) * sign
+        ? (turn ? _turned : (side ? _side : _forward)) * sign
         : math.min(goal, told);
     String how() {
       final d = done() * sign;
-      final amount = turn ? 'turned ${(d * 180 / math.pi).round()} degrees' : 'moved ${d.toStringAsFixed(2)} m';
+      final amount = turn
+          ? 'turned ${(d * 180 / math.pi).round()} degrees'
+          : side
+              ? 'moved ${d.abs().toStringAsFixed(2)} m to the ${d < 0 ? 'right' : 'left'}'
+              : 'moved ${d.toStringAsFixed(2)} m';
       return measured ? '$amount (measured by the ${_robot?.wheelSeparation == null ? 'robot' : 'wheels'})' : 'about: $amount (from the time; nothing measured it)';
     }
 
@@ -432,26 +542,30 @@ class Motion {
       }
       // slow down near the end, so it does not run past
       speed = measured ? (left * (turn ? 2.0 : 1.5)).clamp(slowest, top).toDouble() : top;
-      if (!turn) {
-        final way = _obstacles.look(forward: target > 0, body: _robot?.size ?? BodySize.smabo);
-        if (watching.difference(way.by).isNotEmpty) return stopped(ToolReason.sensorSilent);
-        watching.addAll(way.by);
-        if (way.room case final room?) {
-          if (room <= keepRoom) {
-            final r = stopped(ToolReason.obstacle);
-            return ToolResult(r.status,
-                reason: r.reason,
-                content: '${r.content}; ${math.max(0, room).toStringAsFixed(2)} m of room '
-                    '${target > 0 ? 'in front' : 'behind'} (seen by ${way.nearest})');
-          }
-          speed = math.min(speed, math.max(slowest, (room - keepRoom) * 1.5));
+      final body = _robot?.size ?? BodySize.smabo;
+      final toward = side ? (target > 0 ? Toward.left : Toward.right) : (target > 0 ? Toward.forward : Toward.back);
+      final way = turn ? _obstacles.lookAround(body: body) : _obstacles.lookToward(toward, body: body);
+      if (watching.difference(way.by).isNotEmpty) return stopped(ToolReason.sensorSilent);
+      watching.addAll(way.by);
+      if (way.room case final room?) {
+        if (room <= (turn ? turnRoom : keepRoom)) {
+          final r = stopped(ToolReason.obstacle);
+          return ToolResult(r.status,
+              reason: r.reason,
+              content: '${r.content}; ${turn ? '${room.toStringAsFixed(2)} m between what its corners sweep and the nearest thing' : '${math.max(0, room).toStringAsFixed(2)} m of room ${switch (toward) { Toward.forward => 'in front', Toward.back => 'behind', Toward.left => 'on the left', Toward.right => 'on the right' }}'}'
+                  ' (seen by ${way.nearest})');
         }
+        if (!turn) speed = math.min(speed, math.max(slowest, (room - keepRoom) * 1.5));
       }
-      send(frames.twist(turn ? 0 : speed * sign, turn ? speed * sign : 0));
+      send(turn
+          ? frames.twist(0, speed * sign)
+          : side
+              ? frames.twist(0, 0, side: speed * sign)
+              : frames.twist(speed * sign, 0));
       await Future<void>.delayed(tick);
     }
     send(frames.stopFrame());
-    return ToolResult.ok(turn || watching.isNotEmpty ? how() : '${how()}; no sensor looked for obstacles');
+    return ToolResult.ok(watching.isNotEmpty ? how() : '${how()}; no sensor looked for obstacles');
   }
 
   Future<ToolResult> _servo(String joint, double target) async {
@@ -482,28 +596,54 @@ class Motion {
     return ToolResult.ok('$joint was told to go to ${target.round()} degrees (servos do not report where they are)');
   }
 
-  Future<ToolResult> _moveArm(String? name, Vec by) async {
+  /// The tip by [v] from where it is, or to [v] ([to]); pointing [point], twisted by [twistDeg].
+  Future<ToolResult> _moveArm(String? name, Vec v, {bool to = false, String? point, double? twistDeg}) async {
     if (!servosOn) return ToolResult.rejected(ToolReason.servosOff);
     final arm = name == null ? _arms.values.firstOrNull : _arms[name];
     if (arm == null) return ToolResult.rejected(ToolReason.noArm);
-    if (by == (0.0, 0.0, 0.0)) return ToolResult.rejected('${ToolReason.invalidArgs}: say how far to move');
+    final n = arm.joints.length;
+    if (point != null && !ArmSolver.canPoint(n)) {
+      return ToolResult.rejected('${ToolReason.invalidArgs}: this arm has $n joints; it cannot choose which way the gripper points');
+    }
+    if (twistDeg != null && !ArmSolver.canTwist(n)) {
+      return ToolResult.rejected('${ToolReason.invalidArgs}: this arm has $n joints; it cannot twist the gripper');
+    }
     final from = _armAt(arm);
     if (from == null) return ToolResult.rejected(ToolReason.armUnknown);
     final solver = _solver(arm);
     final was = solver.tip(from);
-    final plan = solver.plan(from, (was.$1 + by.$1, was.$2 + by.$2, was.$3 + by.$3));
+    final target = to ? v : (was.$1 + v.$1, was.$2 + v.$2, was.$3 + v.$3);
+    final by = (target.$1 - was.$1, target.$2 - was.$2, target.$3 - was.$3);
+    if (to && [by.$1, by.$2, by.$3].any((d) => d.abs() > maxArmStep + 1e-9)) {
+      return ToolResult.rejected('${ToolReason.invalidArgs}: at most ${maxArmStep.toStringAsFixed(1)} m each way from where the tip is now '
+          '(${_point(was)})');
+    }
+    if (!to && by == (0.0, 0.0, 0.0) && point == null && twistDeg == null) {
+      return ToolResult.rejected('${ToolReason.invalidArgs}: say how far to move');
+    }
+    final plan = solver.planPose(from, target,
+        point: point == null ? null : pointings[point], twist: twistDeg == null ? null : twistDeg * math.pi / 180);
     if (plan.hitsBody) return ToolResult.rejected(ToolReason.armHitsBody);
+    if (plan.cannotPoint) {
+      final off = plan.pointOffDeg;
+      return ToolResult('rejected',
+          reason: ToolReason.armCannotPoint,
+          content: '${ToolReason.explain('rejected', ToolReason.armCannotPoint)}; it did not move. '
+              '${off == null ? 'Try another place, or let it point any way' : 'The closest it gets there is ${off.round()} degrees away'}');
+    }
     if (plan.nearest case final p?) {
       return ToolResult('rejected',
           reason: ToolReason.armOutOfReach,
           content: '${ToolReason.explain('rejected', ToolReason.armOutOfReach)}; it did not move. The nearest it can get is '
-              '${_way((p.$1 - was.$1, p.$2 - was.$2, p.$3 - was.$3))} from where it is now');
+              '${to ? _point(p) : '${_way((p.$1 - was.$1, p.$2 - was.$2, p.$3 - was.$3))} from where it is now'}');
     }
     return _follow(plan.path, () {
       final at = _armAt(arm);
       if (at == null) return 'it is not known where the tip is';
-      final p = solver.tip(at);
+      final pose = solver.pose(at);
+      final p = pose.at;
       return 'the tip moved ${_way((p.$1 - was.$1, p.$2 - was.$2, p.$3 - was.$3))}; it is now at ${_point(p)}'
+          '${point == null ? '' : ', pointing $point'}'
           '${plan.straight ? '' : ' (it swung there, not along a straight line)'}';
     }, tip: solver.tip);
   }
