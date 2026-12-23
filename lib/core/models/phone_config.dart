@@ -31,7 +31,7 @@ const phoneConfigSchema = 1;
 const phoneConfigPort = 8081;
 
 /// pubspec.yaml's version (test/phone_config_test.dart checks they match).
-const appVersion = '0.11.0+15';
+const appVersion = '0.12.0+16';
 
 Map<String, dynamic> phoneConfigToJson(AppSettings s, {int httpPort = phoneConfigPort}) => {
       'http': {'port': httpPort},
