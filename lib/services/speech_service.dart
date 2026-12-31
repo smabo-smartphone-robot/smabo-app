@@ -66,7 +66,7 @@ class SpeechService {
   bool _available = false;
   bool _enabled = false;
   String _wakeWord = 'smabo';
-  String _localeId = 'ja_JP';
+  String _localeId = 'en_US';
   List<String> _wakeVariants = const ['smabo'];
 
   // --- recording / silence detection ---

@@ -138,10 +138,10 @@ As with smabo-mcu, settings can be read and written over REST. smabo-web's Confi
   "http":    {"port": 8081},
   "sensors": {"imu": {"enabled": false, "rate_hz": 20}, "gps": {"enabled": false},
               "camera": {"enabled": false, "front": true, "send_results": true, "send_video": false}},
-  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "ja_JP",
+  "voice":   {"enabled": true, "wake_word": "smabo", "stt_locale": "en_US",
               "send_text": true, "send_audio": false},
   "odometry": {"send_odom": true},
-  "speech":  {"tts": true, "tts_language": "ja-JP", "bubble": true, "ignore_repeated": true},
+  "speech":  {"tts": true, "tts_language": "en-US", "bubble": true, "ignore_repeated": true},
   "face":    {"auto_hide": true, "auto_hide_seconds": 5, "expression": "Normal",
               "expressions": ["Normal", "Sleepy", "Angry", "..."]},
   "app":     {"name": "smabo-app", "version": "0.1.3+4", "schema": 1}
