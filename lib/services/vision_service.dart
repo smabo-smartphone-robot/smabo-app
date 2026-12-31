@@ -76,7 +76,7 @@ class VisionService {
       try {
         patch = jsonDecode(patch);
       } on FormatException {
-        log?.call('⚠️ vision config: data is not JSON; ignored');
+        log?.call('Warning: vision config: data is not JSON; ignored');
         return;
       }
     }
@@ -135,7 +135,7 @@ class VisionService {
       if (r == null) return;
       _deliver(r, cfg);
     } catch (e) {
-      log?.call('⚠️ vision: $e');
+      log?.call('Warning: vision: $e');
     } finally {
       _busy = false;
     }
@@ -176,7 +176,7 @@ class VisionService {
     }
     if (dets.length != _lastCount) {
       _lastCount = dets.length;
-      log?.call('👁 vision[${cfg.mode}] ${r.width}x${r.height}: ${dets.length} detection(s)');
+      log?.call('vision[${cfg.mode}] ${r.width}x${r.height}: ${dets.length} detection(s)');
     }
   }
 

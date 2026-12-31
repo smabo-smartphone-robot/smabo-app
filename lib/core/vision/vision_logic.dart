@@ -77,8 +77,8 @@ class VisionConfig {
     hfovDeg = _d(raw['hfov_deg'], defaultHfovDeg);
     final tj = _m(raw['target_joints']);
     panJoint = tj['pan'] is String ? tj['pan'] as String : 'head_pan';
-    // Tilt is not a default joint; only driven when configured explicitly.
-    tiltJoint = tj['tilt'] is String ? tj['tilt'] as String : '';
+    // The neck pans and tilts by default; a joint the robot lacks is skipped.
+    tiltJoint = tj['tilt'] is String ? tj['tilt'] as String : 'head_tilt';
     panSign = _d(tj['pan_sign'], 1.0);
     tiltSign = _d(tj['tilt_sign'], 1.0);
     servoKp = _d(tj['kp'] ?? tj['gain'], 0.5);
