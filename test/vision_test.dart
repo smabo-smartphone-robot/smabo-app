@@ -2,6 +2,7 @@
 // Expected values were taken by running that vision.py on test/fixtures/vision_scene.png
 // (QR "smabo-test", a red circle, ArUco DICT_4X4_50 id 7) and on the same inputs.
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smabo/core/vision/detectors.dart';
@@ -66,8 +67,13 @@ void main() {
       expect(tw['angular']['z'], closeTo(-0.75, 1e-12));
 
       final sv = directionToServo(dir, cfg, {'sec': 0, 'nanosec': 0}, jointAngles: {'head_pan': 0.1}, t: 0)!;
-      expect(sv['joint_names'], ['head_pan']);
+      expect(sv['joint_names'], ['head_pan', 'head_tilt']);
       expect(sv['points'][0]['positions'][0], closeTo(0.2308996938995747, 1e-12));
+      final tilt = 0.5 * math.atan2(dir.$3, math.sqrt(dir.$1 * dir.$1 + dir.$2 * dir.$2));
+      expect(sv['points'][0]['positions'][1], closeTo(tilt, 1e-12));
+      // a robot without the tilt joint gets the pan only
+      final pan = directionToServo(dir, cfg, {'sec': 0, 'nanosec': 0}, jointsAvailable: {'head_pan'}, t: 0)!;
+      expect(pan['joint_names'], ['head_pan']);
     });
 
     test('no target stops the base', () {

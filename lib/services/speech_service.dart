@@ -150,7 +150,7 @@ class SpeechService {
     final mic = await Permission.microphone.request();
     _log('Mic permission: ${mic.name}');
     if (!mic.isGranted) {
-      _log('⚠️ Microphone permission not granted; voice disabled');
+      _log('Warning: Microphone permission not granted; voice disabled');
       _available = false;
       return false;
     }
@@ -161,7 +161,7 @@ class SpeechService {
     );
     _log('Wake recogniser available: $_available  (wake="$_wakeWord", locale=$_localeId)');
     if (!_available) {
-      _log('⚠️ Could not initialise speech recognition (device may not support it)');
+      _log('Warning: Could not initialise speech recognition (device may not support it)');
     }
     return _available;
   }
@@ -254,7 +254,7 @@ class SpeechService {
     final text = result.recognizedWords;
     if (text.isNotEmpty) {
       _partialController.add(text);
-      _log('🔎 Heard: "$text"');
+      _log('Heard: "$text"');
     }
     if (_matchesWake(text)) {
       _onWakeDetected();
@@ -265,7 +265,7 @@ class SpeechService {
 
   Future<void> _onWakeDetected() async {
     if (_state == VoiceState.recognizing) return; // already recording
-    _log(recordAudio ? '✅ Wake word detected → recording' : '✅ Wake word detected → listening');
+    _log(recordAudio ? 'Wake word detected → recording' : 'Wake word detected → listening');
     if (!_wakeController.isClosed) _wakeController.add(null);
     await _stt.stop();
     await _startUtterance();
@@ -330,7 +330,7 @@ class SpeechService {
     if (_commandDone) return;
     _commandDone = true;
     if (text != null && text.isNotEmpty) {
-      _log('🗣 Recognised: "$text"');
+      _log('Recognised: "$text"');
       if (!_recognizedController.isClosed) _recognizedController.add(text);
     } else {
       _log('(no speech recognised)');
@@ -343,12 +343,12 @@ class SpeechService {
   /// e.g. tapping the face).
   Future<void> triggerRecognition() async {
     if (!_available) {
-      _log('⚠️ Voice unavailable; cannot start manually');
+      _log('Warning: Voice unavailable; cannot start manually');
       return;
     }
     _enabled = true;
     if (_state == VoiceState.recognizing) return;
-    _log('🎤 Manual voice input started');
+    _log('Manual voice input started');
     if (!_wakeController.isClosed) _wakeController.add(null);
     await _stt.stop();
     await _startUtterance();
@@ -367,7 +367,7 @@ class SpeechService {
     final rec = AudioRecorder();
     _recorder = rec;
     if (!await rec.hasPermission()) {
-      _log('⚠️ No mic permission for recording');
+      _log('Warning: No mic permission for recording');
       await _disposeRecorder();
       _recording = false;
       _partDone();
@@ -431,7 +431,7 @@ class SpeechService {
     _pcm.clear();
     if (send && pcm.isNotEmpty) {
       final wav = _buildWav(pcm, _sampleRate, 1, 16);
-      _log('🎤 Utterance recorded (${pcm.length} B PCM, peak RMS ${_peakRms.round()})');
+      _log('Utterance recorded (${pcm.length} B PCM, peak RMS ${_peakRms.round()})');
       if (!_audioController.isClosed) _audioController.add(base64Encode(wav));
       if (recognizeRecording) unawaited(_recognizeRecording(pcm));
     } else {
@@ -455,7 +455,7 @@ class SpeechService {
             {'pcm': pcm, 'rate': _sampleRate, 'locale': _localeId.replaceAll('_', '-')});
         final text = r?['text'] as String?;
         if (text != null && text.isNotEmpty) {
-          _log('📝 Recognised from the recording: "$text"');
+          _log('Recognised from the recording: "$text"');
           if (!_recognizedController.isClosed) _recognizedController.add(text);
           return;
         }

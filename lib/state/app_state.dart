@@ -159,7 +159,7 @@ class AppState extends ChangeNotifier {
     }));
     _subs.add(speech.onAudio.listen(_onSpeechAudio));
     _subs.add(speech.onRecognized.listen(_onSpeechRecognized));
-    _subs.add(speech.debug.listen((m) => _addLog('🗣 $m')));
+    _subs.add(speech.debug.listen((m) => _addLog(m)));
     _subs.add(speech.onWake.listen((_) {
       _wakeCount++;
       notifyListeners();
@@ -369,7 +369,7 @@ class AppState extends ChangeNotifier {
         final warning = RosProtocol.serverInfoWarning(m.msg);
         if (warning != _protocolWarning) {
           _protocolWarning = warning;
-          if (warning != null) _addLog('⚠️ $warning');
+          if (warning != null) _addLog('Warning: $warning');
           notifyListeners();
         }
         break;
@@ -455,7 +455,7 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (settings.expressionByName(name) == null) {
-      _addLog('⚠️ Unknown expression: "$name" (ignored)');
+      _addLog('Warning: Unknown expression: "$name" (ignored)');
       result(CommandStatus.rejected, CommandReason.unknownName);
       return;
     }
@@ -472,10 +472,10 @@ class AppState extends ChangeNotifier {
       final still = await webrtc.captureFrame();
       final jpeg = still == null ? null : await snapshotInBackground(still);
       if (jpeg == null) return fail(CommandStatus.aborted, 'no picture came from the camera');
-      _addLog('📷 A photo was taken for the LLM');
+      _addLog('A photo was taken for the LLM');
       _publishToServer(CommandTopics.snapshotResult, snapshotResult(id, jpeg));
     } catch (e) {
-      _addLog('⚠️ camera: $e');
+      _addLog('Warning: camera: $e');
       fail(CommandStatus.aborted, 'the photo could not be taken');
     }
   }
@@ -559,7 +559,7 @@ class AppState extends ChangeNotifier {
   /// uint8[] is a base64 string. The WAV header is self-describing (format /
   /// sample rate / channels), so no extra fields are needed.
   void _onSpeechAudio(String base64Wav) {
-    _addLog('🎤 Sending recorded audio (${base64Wav.length} B)');
+    _addLog('Sending recorded audio (${base64Wav.length} B)');
     _publishToServer(RosTopics.speechAudio, {'data': base64Wav, 'language': settings.sttLocaleId});
   }
 
@@ -600,7 +600,7 @@ class AppState extends ChangeNotifier {
     if (on) {
       final ok = await sensors.startGps();
       settings.gpsEnabled = ok;
-      if (!ok) _addLog('⚠️ GPS: permission or location service disabled');
+      if (!ok) _addLog('Warning: GPS: permission or location service disabled');
     } else {
       sensors.stopGps();
       settings.gpsEnabled = false;

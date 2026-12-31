@@ -59,7 +59,7 @@ const ja = <String, String>{
   'The LLM is not set up yet': 'LLM がまだ設定されていません',
   'Open smabo-web, fill in "LLM" in the Config tab and save it.':
       'smabo-web の「設定」タブの「LLM（会話と MCP）」で、必須項目を入力して保存してください。',
-  '🎤 Listening…': '🎤 録音中…',
+  'Listening…': '録音中…',
   'Say "{word}"': '「{word}」と話しかけてください',
   // Face settings
   'Editing: "{name}"': '編集中:「{name}」',

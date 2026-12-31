@@ -47,7 +47,8 @@ class _FaceScreenState extends State<FaceScreen> {
   // fixed time (the eye size never changes). _reactUntil is an elapsed deadline.
   int _lastWakeCount = 0;
   double _reactUntil = 0;
-  static const double _reactHold = 3.0; // seconds the colour stays lit after wake
+  static const double _reactHold =
+      3.0; // seconds the colour stays lit after wake
 
   @override
   void initState() {
@@ -144,8 +145,8 @@ class _FaceScreenState extends State<FaceScreen> {
     // being accepted — i.e. recognizing a command or within the post-wake hold
     // window — the iris colour cycles continuously so it is clearly listening.
     final fc = state.faceConfig;
-    final reacting = state.voiceState == VoiceState.recognizing ||
-        _elapsed < _reactUntil;
+    final reacting =
+        state.voiceState == VoiceState.recognizing || _elapsed < _reactUntil;
     // While listening, the iris/line colour of every eye cycles through a
     // rainbow; otherwise each eye uses its own colour.
     final irisOverride = reacting
@@ -207,88 +208,92 @@ class _FaceScreenState extends State<FaceScreen> {
             // chrome.
             if (chrome.visible)
               Positioned(
-              top: 44,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GestureDetector(
-                      onTap: () {
-                        chrome.poke();
-                        final next = state.eyeMode == EyeMode.random
-                            ? EyeMode.follow
-                            : EyeMode.random;
-                        state.setEyeMode(next);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white10,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              state.eyeMode == EyeMode.random
-                                  ? Icons.shuffle
-                                  : Icons.center_focus_strong,
-                              size: 16,
-                              color: Colors.white70,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              state.eyeMode == EyeMode.random
-                                  ? tr('Random')
-                                  : tr('Follow'),
-                              style: const TextStyle(color: Colors.white70),
-                            ),
-                          ],
+                top: 44,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GestureDetector(
+                        onTap: () {
+                          chrome.poke();
+                          final next = state.eyeMode == EyeMode.random
+                              ? EyeMode.follow
+                              : EyeMode.random;
+                          state.setEyeMode(next);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white10,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                state.eyeMode == EyeMode.random
+                                    ? Icons.shuffle
+                                    : Icons.center_focus_strong,
+                                size: 16,
+                                color: Colors.white70,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                state.eyeMode == EyeMode.random
+                                    ? tr('Random')
+                                    : tr('Follow'),
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _FeatureChip(
-                          icon: Icons.chat_bubble_outline,
-                          label: tr('Bubble'),
-                          active: state.speechBubbleEnabled,
-                          onTap: () {
-                            chrome.poke();
-                            state.toggleSpeechBubble(!state.speechBubbleEnabled);
-                          },
-                        ),
-                        const SizedBox(width: 8),
-                        _FeatureChip(
-                          icon: Icons.volume_up_outlined,
-                          label: tr('Speak'),
-                          active: state.ttsEnabled,
-                          onTap: () {
-                            chrome.poke();
-                            state.toggleTts(!state.ttsEnabled);
-                          },
-                        ),
-                        const SizedBox(width: 8),
-                        _FeatureChip(
-                          icon: Icons.psychology_outlined,
-                          label: 'LLM',
-                          active: state.llmEnabled,
-                          onTap: () {
-                            chrome.poke();
-                            toggleLlm(context, state);
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _FeatureChip(
+                            icon: Icons.chat_bubble_outline,
+                            label: tr('Bubble'),
+                            active: state.speechBubbleEnabled,
+                            onTap: () {
+                              chrome.poke();
+                              state.toggleSpeechBubble(
+                                !state.speechBubbleEnabled,
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _FeatureChip(
+                            icon: Icons.volume_up_outlined,
+                            label: tr('Speak'),
+                            active: state.ttsEnabled,
+                            onTap: () {
+                              chrome.poke();
+                              state.toggleTts(!state.ttsEnabled);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _FeatureChip(
+                            icon: Icons.psychology_outlined,
+                            label: 'LLM',
+                            active: state.llmEnabled,
+                            onTap: () {
+                              chrome.poke();
+                              toggleLlm(context, state);
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
 
             // Talk button: listen now, without the wake word.
             if (state.voiceEnabled && chrome.visible)
@@ -315,15 +320,39 @@ class _FaceScreenState extends State<FaceScreen> {
                 left: 0,
                 right: 0,
                 child: Center(
-                  child: Text(
-                    state.voiceState == VoiceState.recognizing
-                        ? (state.lastPartial.isEmpty
-                            ? tr('🎤 Listening…')
-                            : state.lastPartial)
-                        : tr('Say "{word}"', {'word': state.settings.wakeWord}),
-                    style: const TextStyle(
-                        color: Colors.cyanAccent, fontSize: 16),
-                  ),
+                  child:
+                      state.voiceState == VoiceState.recognizing &&
+                          state.lastPartial.isEmpty
+                      // a line icon, not an emoji: emoji look different on every phone
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.mic_none_rounded,
+                              color: Colors.cyanAccent,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              tr('Listening…'),
+                              style: const TextStyle(
+                                color: Colors.cyanAccent,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          state.voiceState == VoiceState.recognizing
+                              ? state.lastPartial
+                              : tr('Say "{word}"', {
+                                  'word': state.settings.wakeWord,
+                                }),
+                          style: const TextStyle(
+                            color: Colors.cyanAccent,
+                            fontSize: 16,
+                          ),
+                        ),
                 ),
               ),
           ],
@@ -341,11 +370,21 @@ Future<void> toggleLlm(BuildContext context, AppState state) async {
       context: context,
       builder: (c) => AlertDialog(
         title: Text(tr('Turn on the LLM?')),
-        content: Text(tr('What you say to smabo is sent to the LLM. If an outside service is set, '
-            'you may be charged for each use.')),
+        content: Text(
+          tr(
+            'What you say to smabo is sent to the LLM. If an outside service is set, '
+            'you may be charged for each use.',
+          ),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Turn on'))),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: Text(tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(tr('Turn on')),
+          ),
         ],
       ),
     );
@@ -356,27 +395,41 @@ Future<void> toggleLlm(BuildContext context, AppState state) async {
   await showDialog<void>(
     context: context,
     builder: (c) => AlertDialog(
-      title: Text(error == 'no server' ? tr('Not accepting connections') : tr('The LLM is not set up yet')),
+      title: Text(
+        error == 'no server'
+            ? tr('Not accepting connections')
+            : tr('The LLM is not set up yet'),
+      ),
       content: error == 'no server'
           ? null
-          : Text(tr('Open smabo-web, fill in "LLM" in the Config tab and save it.')),
-      actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('OK')))],
+          : Text(
+              tr(
+                'Open smabo-web, fill in "LLM" in the Config tab and save it.',
+              ),
+            ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('OK'))),
+      ],
     ),
   );
 }
 
 /// Starts listening when pressed.
 class TalkButton extends StatelessWidget {
-  const TalkButton({super.key, required this.listening, required this.onPressed});
+  const TalkButton({
+    super.key,
+    required this.listening,
+    required this.onPressed,
+  });
   final bool listening;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => FilledButton.icon(
-        icon: Icon(listening ? Icons.hearing : Icons.mic),
-        label: Text(listening ? tr('Listening') : tr('Talk')),
-        onPressed: listening ? null : onPressed,
-      );
+    icon: Icon(listening ? Icons.hearing : Icons.mic),
+    label: Text(listening ? tr('Listening') : tr('Talk')),
+    onPressed: listening ? null : onPressed,
+  );
 }
 
 /// A small pill toggle used on the face screen to switch a feature on/off.
@@ -404,10 +457,14 @@ class _FeatureChip extends StatelessWidget {
         decoration: BoxDecoration(
           // a dark base: the chips overlap the white of the eyes
           color: Color.alphaBlend(
-              active ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.white10, Colors.black87),
+            active ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.white10,
+            Colors.black87,
+          ),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: active ? Colors.cyanAccent.withValues(alpha: 0.6) : Colors.white24,
+            color: active
+                ? Colors.cyanAccent.withValues(alpha: 0.6)
+                : Colors.white24,
           ),
         ),
         child: Row(
@@ -470,10 +527,7 @@ class _SpeechBubble extends StatelessWidget {
           ),
         ),
         // Tail pointing down toward the face.
-        CustomPaint(
-          size: const Size(22, 12),
-          painter: _BubbleTailPainter(),
-        ),
+        CustomPaint(size: const Size(22, 12), painter: _BubbleTailPainter()),
       ],
     );
   }

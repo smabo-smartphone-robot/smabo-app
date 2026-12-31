@@ -63,7 +63,7 @@ extension AppStateConfig on AppState {
       _configBatch--;
     }
     if (p.values.isNotEmpty) {
-      _addLog('⚙️ Settings changed over REST: ${p.values.keys.join(', ')}');
+      _addLog('Settings changed over REST: ${p.values.keys.join(', ')}');
       _publishPhoneConfig();
     }
     return p.ignored;
@@ -90,10 +90,10 @@ extension AppStateConfig on AppState {
 
   Future<void> _startConfigServer() async {
     if (await configServer.start()) {
-      _addLog('⚙️ Settings REST API on port ${configServer.boundPort}');
+      _addLog('Settings REST API on port ${configServer.boundPort}');
       if (connections.server.status == WsStatus.connected) _sayHello(); // it went out before the port was known
     } else {
-      _addLog('⚠️ Settings REST API: port ${configServer.port} is in use');
+      _addLog('Warning: Settings REST API: port ${configServer.port} is in use');
     }
   }
 
